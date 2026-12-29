@@ -218,7 +218,7 @@ class LoaderWindow(QWidget):
         if r is not None and self.model.currentText() in MODELS \
                 and not r.model_for(self.model.currentText()):
             self.status.setText(f"BLOCKED: that image is for "
-                                f"{r.known_model or r.filename_model or 'another model'}, "
+                                f"{r.model or 'another model'}, "
                                 f"not {self.model.currentText()}.")
         self.flash.setEnabled(ok)
 

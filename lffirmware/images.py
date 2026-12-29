@@ -4,7 +4,7 @@ A genuine LF+ firmware file is ONE sysex frame: F0 00 00 7C 08 06 <payload…> F
 (firmware upload), sub-command 0x06, payload nibble-encoded except a couple of raw header bytes.
 There is one image per hardware model, and **file size does NOT identify the model** (sizes
 collide across versions of different models), so identity comes from the SHA-256 allowlist of
-known FAMC releases (known_images.py) plus FAMC's own filename convention (LF+12+_FIRM.syx …).
+known FAMC releases (known_images.py), then the decoded model letter. The filename is a hint.
 """
 from __future__ import annotations
 
@@ -58,14 +58,13 @@ class ImageReport:
         return (self.frame_ok and self.data_bytes_ok and self.nibble_fraction > 0.99
                 and self.structure_ok)
 
+    @property
+    def model(self) -> str | None:
+        """Resolve model identity in order of confidence."""
+        return self.known_model or self.header_model or self.filename_model
+
     def model_for(self, selected_model: str) -> bool:
-        """Does this image match the model the user selected? Known hash first, then the model
-        letter inside the image, and only then the (user-editable) filename."""
-        if self.known_model is not None:
-            return self.known_model == selected_model
-        if self.header_model is not None:
-            return self.header_model == selected_model
-        return self.filename_model == selected_model
+        return self.model == selected_model
 
 
 def model_from_filename(name: str) -> str | None:

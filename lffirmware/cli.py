@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from pathlib import Path
 
 from . import __version__
 from .images import MODELS, describe, validate_image
@@ -11,8 +12,8 @@ from .send import SessionLog, estimate_seconds, list_ports, send_firmware
 CHECKLIST = """Before sending, confirm ALL of these:
   * The device is connected to this computer's MIDI OUT -> device MIDI IN (5-pin DIN via a
     USB-MIDI interface). The LF+ USB (serial) port is NOT the firmware path.
-  * The device shows "Waiting For Firmware" (bricked route: hold the power-up button for
-    firmware-wait; working route: menu -> Utilities -> FIRMWARE LOADING -> SELECT).
+  * The device shows "Waiting For Firmware" (working unit: Utilities -> FIRMWARE LOADING
+    -> SELECT). Use the recovery instructions in docs/FIRMWARE_LOADER.md for a faulty unit.
   * No other MIDI software is running (DAWs, editors, MIDI monitors).
   * Laptop on AC power. Do not touch the device, cables, or this computer until it restarts.
 """
@@ -38,8 +39,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="read-only: decode --image to a raw PIC18 program-memory image (little-"
                          "endian, for a disassembler such as Ghidra's PIC-18 module) and exit")
     ap.add_argument("--inspect", action="store_true",
-                    help="read-only: show what's inside --image (version, entry vectors, code/data "
-                         "split, LCD strings) and the exact acceptance checks the device runs, then exit")
+                    help="read-only: show image metadata, traced PIC18 code and the host-side "
+                         "preview of v6.32 receiver checks, then exit")
     ap.add_argument("--explain-error", metavar="N", nargs="?", const="all",
                     help="what \"Firmware Failed / Error N\" on the unit's display means "
                          "(omit N to list every code) and exit")
@@ -82,7 +83,7 @@ def main(argv: list[str] | None = None) -> int:
         print("re-run with --allow-unverified.")
         return 2
     if not rep.model_for(args.model):
-        got = rep.known_model or rep.filename_model or "unknown"
+        got = rep.model or "unknown"
         print(f"REFUSING: you selected model {args.model} but this image is for {got}.")
         print("Flashing wrong-model firmware can permanently damage the unit.")
         return 2
@@ -127,18 +128,20 @@ def main(argv: list[str] | None = None) -> int:
 
 def _decode(image: str, out: str) -> int:
     from . import codec
+    source, destination = Path(image), Path(out)
     try:
-        with open(image, "rb") as fh:
-            img = codec.decode(fh.read())
-    except (OSError, codec.FirmwareFormatError) as exc:
+        img = codec.decode(source.read_bytes())
+        if not img.checksum_ok or not img.length_ok:
+            raise codec.FirmwareFormatError("checksum or image length does not match")
+        if destination.exists() and destination.samefile(source):
+            raise ValueError("the output path points to the source firmware file")
+        destination.write_bytes(img.memory)
+    except (OSError, ValueError) as exc:
         print(f"cannot decode: {exc}")
         return 2
-    with open(out, "wb") as fh:
-        fh.write(img.memory)
     print(f"v{img.version} for LF+ {img.model or '?'}: {len(img.memory):,} bytes "
-          f"({img.blocks} x {codec.BLOCK_BYTES}) -> {out}; checksum "
-          f"{'OK' if img.checksum_ok else 'MISMATCH'}, length {'OK' if img.length_ok else 'MISMATCH'}")
-    return 0 if img.checksum_ok and img.length_ok else 2
+          f"({img.blocks} x {codec.BLOCK_BYTES}) -> {out}; checksum OK, length OK")
+    return 0
 
 
 def _inspect(image: str, model: str | None) -> int:

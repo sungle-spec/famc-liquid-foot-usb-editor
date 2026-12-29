@@ -108,3 +108,18 @@ def test_v632_12plus_decodes_to_pic18_code_with_lcd_text():
     for needle in (b"Waiting", b"PRESET", b"Global", b"KEMPER", b"Liquid", b"FAMC"):
         assert needle in text, needle
     assert re.search(rb"Active Func Displays", text)
+
+
+def test_decode_cli_keeps_source_and_previous_output_intact_on_failure(tmp_path):
+    src, out = tmp_path / "firmware.syx", tmp_path / "out.bin"
+    original = codec.encode(bytes(range(128)), 6, 32, "K")
+    src.write_bytes(original)
+    assert cli_main(["--image", str(src), "--decode", str(src)]) == 2
+    assert src.read_bytes() == original
+
+    out.write_bytes(b"existing image")
+    corrupt = bytearray(original)
+    corrupt[-2] ^= 1
+    src.write_bytes(corrupt)
+    assert cli_main(["--image", str(src), "--decode", str(out)]) == 2
+    assert out.read_bytes() == b"existing image"
