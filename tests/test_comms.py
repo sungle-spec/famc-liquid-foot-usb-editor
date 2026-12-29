@@ -235,7 +235,7 @@ def test_pull_records_per_record_bails_out_after_consecutive_misses():
 
 class FakeFastTransport(FakeTransport):
     """Adds read_one_frame — the fast frame-boundary-aware path real transports use for
-    per-record reads (see protocol.py::_read_one_reply). Tracks which read method was called."""
+    per-record reads (see protocol.py::_read_record_reply). Tracks which read method was called."""
     def __init__(self, replies=()):
         super().__init__(replies)
         self.read_raw_calls = 0

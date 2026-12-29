@@ -346,9 +346,13 @@ class Session:
         by_key = {(f.type, f.rec_num): i for i, f in enumerate(self.dump.frames)}
         key = (fr.type, fr.rec_num)
         if key in by_key:
-            self.dump.replace_frame(by_key[key], fr)
+            i = by_key[key]
+            if self.dump.frames[i].to_bytes() != fr.to_bytes():
+                self.dirty = True
+            self.dump.replace_frame(i, fr)
         else:
             self.dump.frames.append(fr)
+            self.dirty = True
         return True
 
     def dev_load(self, records_by_type) -> dict:
@@ -356,7 +360,8 @@ class Session:
 
         With no document open, the pull becomes the open document. With a backup already open,
         matching (type, rec_num) records are overlaid and every other record is kept — the same
-        From LF+ behaviour as the desktop editor."""
+        From LF+ behaviour as the desktop editor. An overlay never clears unsaved edits, and marks
+        the document unsaved when it alters it."""
         from .comms.protocol import _synth_frame, DEFAULT_MODEL
         incoming = []
         for rtype, lists in dict(records_by_type).items():
@@ -365,6 +370,7 @@ class Session:
                 incoming.append(_synth_frame(rt, i, [int(v) & 0xFF for v in values], DEFAULT_MODEL))
         if self.dump is None:
             self.dump = Dump(frames=incoming)
+            self.dirty = False
         else:
             by_key = {(f.type, f.rec_num): f for f in incoming}
             seen = set()
@@ -372,13 +378,15 @@ class Session:
                 key = (frame.type, frame.rec_num)
                 repl = by_key.get(key)
                 if repl is not None:
+                    if repl.to_bytes() != frame.to_bytes():
+                        self.dirty = True
                     self.dump.replace_frame(i, repl)
                     seen.add(key)
             for frame in incoming:
                 key = (frame.type, frame.rec_num)
                 if key not in seen:
                     self.dump.frames.append(frame)
-        self.dirty = False
+                    self.dirty = True
         return self.counts()
 
     def dev_write_frame(self, type_: int, idx: int) -> bytes:

@@ -127,3 +127,37 @@ def test_device_read_keeps_bytes_between_frames(win, monkeypatch, path):
         assert win.dump.to_bytes() == data
     finally:
         win.transport = None
+
+
+@pytest.mark.parametrize("path", ["full", "type", "record"])
+@pytest.mark.parametrize("edited, device_differs, expected", [
+    (False, False, False), (False, True, True), (True, False, True), (True, True, True)])
+def test_device_read_never_hides_unsaved_changes(win, monkeypatch, path, edited, device_differs, expected):
+    """From LF+ must not mark edits as saved, nor drop edits to unread records from To LF+."""
+    from lfeditor.codec import Dump
+    win._dirty = False
+    win._update_title()
+    win.transport = object()
+    monkeypatch.setattr(QMessageBox, "information", lambda *a, **k: None)
+    queued = []
+    monkeypatch.setattr(win, "_run_device", lambda fn, ok, *a, **k: queued.append(ok))
+    song = win.dump.records(2)[0]
+    device = Dump.from_bytes(song.frame.to_bytes())
+    if device_differs:
+        device.frames[0].values[0] ^= 1
+    preset = win.dump.records(1)[5].frame
+    if edited:
+        preset.values[0] ^= 1
+        win.mark_dirty()
+    try:
+        if path == "full":
+            win.pull_from_device()
+        else:
+            win.transfer("from" if path == "record" else "all_from", 2, 0)
+        queued[0](device)
+        assert win.dump.records(2)[0].frame.to_bytes() == device.frames[0].to_bytes()
+        assert win._dirty is expected
+        assert ("•" in win.windowTitle()) is expected
+        assert win._changed_writable() == ([preset] if edited else [])
+    finally:
+        win.transport = None

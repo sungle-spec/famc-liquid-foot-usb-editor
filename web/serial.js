@@ -61,26 +61,29 @@ class WebSerialLink {
     }
     return this._concat(out);
   }
-  // Read until exactly one complete F0..F7 frame has arrived, returning IMMEDIATELY — no idle
-  // wait. Mirrors lfeditor/comms/transport.py::SerialTransport.read_one_frame: for a reply
+  // Read until one complete F0..F7 frame that `accept` takes has arrived, returning IMMEDIATELY —
+  // no idle wait. Mirrors lfeditor/comms/transport.py::SerialTransport.read_one_frame: for a reply
   // that's always exactly one bounded frame (the per-record read path), `drain`'s idle wait
   // pays a fixed cost on *every* request just to reconfirm silence the frame's own F7
   // terminator already implied. Bytes after the frame stay in `_pending` for the next read.
-  async drainOneFrame(overallMs) {
+  // Frames `accept` turns down (a stale ACK, a reply that arrived after its own request timed out)
+  // are dropped and the wait goes on: handing one back would leave the real reply queued for the
+  // next request, putting every later read out of step.
+  async drainOneFrame(overallMs, accept = () => true) {
     const start = Date.now();
     let buf = this._takePending();
     while (Date.now() - start < overallMs) {
       if (this.chunks.length) {
-        const parts = [buf];
-        while (this.chunks.length) parts.push(this.chunks.shift());
-        buf = this._concat(parts);
-        const s = buf.indexOf(0xF0);
-        if (s !== -1) {
-          const e = buf.indexOf(0xF7, s + 1);
-          if (e !== -1) {
-            this._pending = buf.slice(e + 1);
-            return buf.slice(s, e + 1);
-          }
+        buf = this._concat([buf, ...this.chunks.splice(0)]);
+      }
+      let e;
+      while ((e = buf.indexOf(0xF7)) !== -1) {
+        const s = buf.lastIndexOf(0xF0, e); // the last F0: skips a frame cut off before its F7
+        const frame = s === -1 ? null : buf.slice(s, e + 1);
+        buf = buf.slice(e + 1);
+        if (frame && accept(frame)) {
+          this._pending = buf;
+          return frame;
         }
       }
       await sleep(10);
@@ -178,8 +181,9 @@ const Device = {
       let misses = 0;
       for (let recNum = 0; recNum < count; recNum++) {
         await this.link.write(u8(App.session.dev_per_record_command(cmd, recNum)));
-        const data = await this.link.drainOneFrame(3000);
-        if (data.length && App.session.dev_ingest_per_record(data, rtype, recNum)) { misses = 0; }
+        const data = await this.link.drainOneFrame(3000,
+          (frame) => App.session.dev_ingest_per_record(frame, rtype, recNum));
+        if (data.length) { misses = 0; }
         else if (++misses >= MAX_CONSECUTIVE_MISSES) break;
         if ((recNum + 1) % 25 === 0 || recNum + 1 === count) {
           deviceMsg(`Reading ${tname}… (${recNum + 1}/${count})`);

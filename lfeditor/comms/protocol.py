@@ -30,6 +30,8 @@ SAFETY: ``send_record`` refuses to transmit unless ``allow_write=True`` is passe
 """
 from __future__ import annotations
 
+import time
+
 from .transport import Transport
 from ..codec import Dump
 from ..codec.frame import Frame, TYPE_LAYOUT, split_frames
@@ -336,9 +338,10 @@ def pull_records(transport: Transport, model: int = DEFAULT_MODEL,
 MAX_CONSECUTIVE_MISSES = 30
 
 
-def _read_one_reply(transport: Transport, overall_timeout: float = 3.0) -> bytes:
-    """Read exactly one per-record reply — via the fast frame-boundary-aware
-    `transport.read_one_frame` when the transport supports it (real `SerialTransport`/
+def _read_record_reply(transport: Transport, type_: int, rec_num: int, model: int,
+                       overall_timeout: float = 3.0) -> Frame | None:
+    """Read the per-record reply that answers this request, or None — via the fast
+    frame-boundary-aware `transport.read_one_frame` when the transport supports it (real `SerialTransport`/
     `MidiTransport`), else the generic idle-timeout `read_raw` (test fakes and any other
     Transport that hasn't grown the new method).
 
@@ -350,11 +353,25 @@ def _read_one_reply(transport: Transport, overall_timeout: float = 3.0) -> bytes
     the original editor, which doesn't pay it — found 2026-07-16 chasing a "hangs on reading
     device" report that turned out to be this slowness, not an actual device stall (the earlier
     MAX_CONSECUTIVE_MISSES bail-out below handles the *genuine*-stall case; this handles the
-    *not actually stalled, just slower than it needs to be* case, which was the bigger factor)."""
+    *not actually stalled, just slower than it needs to be* case, which was the bigger factor).
+
+    Frames that answer something else (a stale ACK, a reply that arrived after its own request
+    timed out) are skipped within the same timeout. Returning one as this request's reply would
+    leave the real reply queued for the next request, putting every later read out of step."""
     read_one = getattr(transport, "read_one_frame", None)
-    if read_one is not None:
-        return read_one(overall_timeout=overall_timeout)
-    return b"".join(transport.read_raw(idle_timeout=0.3, overall_timeout=overall_timeout))
+    if read_one is None:
+        data = b"".join(transport.read_raw(idle_timeout=0.3, overall_timeout=overall_timeout))
+        replies = (_matching_record_reply(raw, type_, rec_num, model) for raw in split_frames(data))
+        return next((frame for frame in replies if frame is not None), None)
+    deadline = time.monotonic() + overall_timeout
+    while (remaining := deadline - time.monotonic()) > 0:
+        data = read_one(overall_timeout=remaining)
+        frame = _matching_record_reply(data, type_, rec_num, model)
+        if frame is not None:
+            return frame
+        if not data.endswith(b"\xf7"):      # timed out without a complete frame
+            break
+    return None
 
 
 def pull_records_per_record(transport: Transport, model: int = DEFAULT_MODEL,
@@ -370,7 +387,7 @@ def pull_records_per_record(transport: Transport, model: int = DEFAULT_MODEL,
     one type gives up on the REST of that type's range (see MAX_CONSECUTIVE_MISSES) rather than
     grinding through every remaining slot's full timeout. `on_progress(cmd, rec_num, count)` is
     called before each request, if given, since this is ~562 requests end to end. Each reply is
-    read via `_read_one_reply` (fast frame-boundary-aware read on real hardware — see its
+    read via `_read_record_reply` (fast frame-boundary-aware read on real hardware — see its
     docstring for why the naive idle-timeout drain was the actual cause of a "hangs" report)."""
     cmds = list(FOOT_PER_RECORD_CMDS) if cmds is None else list(cmds)
     frames: list[Frame] = []
@@ -383,8 +400,7 @@ def pull_records_per_record(transport: Transport, model: int = DEFAULT_MODEL,
             if on_progress:
                 on_progress(cmd, rec_num, count)
             transport.send(per_record_read_command(cmd, rec_num, model))
-            data = _read_one_reply(transport)
-            frame = _matching_record_reply(data, rtype, rec_num, model)
+            frame = _read_record_reply(transport, rtype, rec_num, model)
             if frame is None:
                 misses += 1
                 if misses >= max_consecutive_misses:
@@ -406,8 +422,7 @@ def pull_one_record_per_record(transport: Transport, type_: int, rec_num: int,
     if cmd is None:
         return None
     transport.send(per_record_read_command(cmd, rec_num, model))
-    data = _read_one_reply(transport)
-    return _matching_record_reply(data, type_, rec_num, model)
+    return _read_record_reply(transport, type_, rec_num, model)
 
 
 def _matching_record_reply(data: bytes, type_: int, rec_num: int, model: int) -> Frame | None:
