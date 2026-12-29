@@ -3,10 +3,12 @@ from __future__ import annotations
 
 import os
 import shutil
+import tempfile
+from contextlib import suppress
 from copy import deepcopy
 from datetime import datetime
 
-from PySide6.QtCore import Qt, QThread, QSettings, QTimer, Signal
+from PySide6.QtCore import QIODevice, QSaveFile, Qt, QThread, QSettings, QTimer, Signal
 from PySide6.QtGui import QAction, QActionGroup, QKeySequence
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QTabWidget, QToolBar, QFileDialog, QMessageBox, QLabel, QWidget,
@@ -20,21 +22,23 @@ from .tabs import SectionedTab, GlobalTab, MidiGroupsTab, PagesTab
 
 
 class _DeviceTask(QThread):
-    """Runs one blocking device call off the UI thread; emits the result or an error string."""
-    ok = Signal(object)
-    err = Signal(str)
+    """Runs one blocking device call and stores its outcome for the finished handler."""
     progress = Signal(str)   # only used when the caller opts in (see MainWindow._run_device)
     steps = Signal(str, int, int, str)   # (verb, done, total, current) for a determinate progress bar
 
-    def __init__(self, fn, parent=None):
+    def __init__(self, fn, wants_progress, parent=None):
         super().__init__(parent)
         self._fn = fn
+        self._wants_progress = wants_progress
+        self.result = None
+        self.error = None
 
     def run(self):
         try:
-            self.ok.emit(self._fn())
+            self.result = self._fn(_Emitter(self)) if self._wants_progress else self._fn()
         except Exception as exc:  # noqa: BLE001
-            self.err.emit(str(exc))
+            self.error = str(exc)
+
 
 class _Emitter:
     """What a `wants_progress` worker receives: call it with a message (status text), or call
@@ -72,6 +76,7 @@ class MainWindow(QMainWindow):
         self._midi_bridge = None   # the non-modal bidirectional USB MIDI Bridge window
         self._midi_bridge_wizard = None  # the non-modal USB MIDI Bridge Setup checklist window
         self._device_busy = False  # True while a _DeviceTask transfer runs (bridge pauses)
+        self._task: _DeviceTask | None = None
         self._settings = QSettings("FAMC", "LFPlusEditor")
         # IA-Slot / Page name propagation (see lfeditor/name_sync.py)
         self._name_sig = None
@@ -583,29 +588,28 @@ class MainWindow(QMainWindow):
         if self._device_busy:
             return
         self._set_busy(True, busy_msg)
-        task = self._task = _DeviceTask(None, self)
-        task._fn = (lambda: fn(_Emitter(task))) if wants_progress else fn
+        task = self._task = _DeviceTask(fn, wants_progress, self)
         if wants_progress:
-            task.progress.connect(lambda msg: self._set_conn(msg, AMBER))
-            task.steps.connect(self._on_transfer_steps)
+            task.progress.connect(lambda msg: self._set_conn(msg, AMBER), Qt.QueuedConnection)
+            task.steps.connect(self._on_transfer_steps, Qt.QueuedConnection)
 
-        def failed(message):
+        def finish():
             try:
-                self._refresh_conn_label()
-                QMessageBox.critical(self, fail_title, message)
+                error = task.error
+                if error is None:
+                    try:
+                        on_ok(task.result)
+                    except Exception as exc:  # callback errors must not escape the Qt slot
+                        error = str(exc)
+                if error is not None:
+                    self._refresh_conn_label()
+                    QMessageBox.critical(self, fail_title, error)
             finally:
+                self._task = None
+                task.deleteLater()
                 self._set_busy(False)
 
-        def done(result):
-            try:
-                on_ok(result)
-            except Exception as exc:  # callback errors must not escape the Qt slot
-                failed(str(exc))
-            finally:
-                self._set_busy(False)
-
-        task.ok.connect(done)
-        task.err.connect(failed)
+        task.finished.connect(finish, Qt.QueuedConnection)
         task.start()
 
     def _on_transfer_steps(self, verb: str, done: int, total: int, current: str):
@@ -645,6 +649,8 @@ class MainWindow(QMainWindow):
 
     def connect_device(self):
         """Open the USB-serial link and handshake into Editor Mode (see docs/LF_USB_DIRECT.md)."""
+        if self._device_busy or self.transport is not None:
+            return
         from ..comms import find_serial_ports, SerialTransport, connect, MODEL_FOOT
         # A running USB MIDI Bridge owns the live serial session — stop it with CC first.
         bridge = getattr(self, "_midi_bridge", None)
@@ -659,12 +665,18 @@ class MainWindow(QMainWindow):
 
         def work():
             t = SerialTransport(port)
-            return t, connect(t, MODEL_FOOT)
+            try:
+                if connect(t, MODEL_FOOT):
+                    return t
+            except Exception:
+                with suppress(Exception):
+                    t.close()
+                raise
+            t.close()
+            return None
 
-        def ok(result):
-            t, reply = result
-            if not reply:
-                t.close()
+        def ok(t):
+            if t is None:
                 self._refresh_conn_label()
                 QMessageBox.warning(self, "Connect", "No handshake reply — the device didn't "
                                     "enter Editor Mode. Unplug/replug and try again (don't "
@@ -682,15 +694,21 @@ class MainWindow(QMainWindow):
     def disconnect_device(self):
         if self._device_busy:
             return
-        if self.transport is not None:
+        transport, self.transport = self.transport, None
+        error = None
+        if transport is not None:
             from ..comms import disconnect, MODEL_FOOT
-            disconnect(self.transport, MODEL_FOOT)   # send CC (leave Editor Mode), then close
-            self.transport = None
+            try:
+                disconnect(transport, MODEL_FOOT)   # closes even if sending CC fails
+            except Exception as exc:
+                error = str(exc)
         self.act_connect.setText("Connect")
         self.act_from.setEnabled(False)
         self.act_to.setEnabled(False)
         self.act_to_all.setEnabled(False)
         self._set_conn("not connected", RED)
+        if error is not None:
+            QMessageBox.warning(self, "Disconnect failed", error)
 
     def pull_from_device(self):
         """Read the device's records and overlay them onto the loaded dump (or load fresh)."""
@@ -718,15 +736,18 @@ class MainWindow(QMainWindow):
 
         def ok(dev):
             if self.dump is None:
+                if not dev.frames:
+                    self._refresh_conn_label()
+                    QMessageBox.warning(self, "From LF+", "The device returned no records.")
+                    return
                 self.dump = dev
                 self._rebind_tabs()
                 self._snapshot_baseline()   # device is now the reference for "changed"
-                self._dirty = False
-                self._update_title()
+                self.mark_dirty()           # nothing on disk holds this read yet
                 note = "Loaded device records, including Songs/Set-Lists/IA-Switches/Pages."
             else:
-                self._overlay_device_records(range(len(self.dump.frames)), dev.frames)
-                note = (f"Overlaid {len(dev.frames)} device records onto the loaded backup "
+                n = self._overlay_device_records(range(len(self.dump.frames)), dev.frames)
+                note = (f"Overlaid {n} device records onto the loaded backup "
                         f"(types {sorted(read_types)}).")
             self._refresh_conn_label()
             QMessageBox.information(self, "From LF+", note)
@@ -901,6 +922,7 @@ class MainWindow(QMainWindow):
             if kind == "from":
                 indices = indices[index:index + 1]
             n = self._overlay_device_records(indices, dev.frames)
+            self._refresh_conn_label()
             QMessageBox.information(self, "From LF+", f"Read {n} {tname} record(s) from the device.")
 
         self._run_device(work, ok, f"reading {tname}…", "From LF+ failed", wants_progress=True)
@@ -929,20 +951,24 @@ class MainWindow(QMainWindow):
 
     # --- file ops ---
     def open_file(self):
-        start = os.path.join(os.path.dirname(__file__), "..", "..", "reference", "sysex_dumps")
-        path, _ = QFileDialog.getOpenFileName(self, "Open LF+ backup", start, "Sysex (*.syx)")
-        if path:
-            self.load(path)
-            self._add_recent_file(path)
-
-    def load(self, path: str):
         if self._device_busy:
             return
+        start = os.path.join(os.path.dirname(__file__), "..", "..", "reference", "sysex_dumps")
+        path, _ = QFileDialog.getOpenFileName(self, "Open LF+ backup", start, "Sysex (*.syx)")
+        if path and self.load(path):
+            self._add_recent_file(path)
+
+    def load(self, path: str) -> bool:
+        if self._device_busy:
+            return False
         try:
-            self.dump = Dump.from_file(path)
+            dump = Dump.from_file(path)
         except Exception as exc:  # noqa: BLE001
             QMessageBox.critical(self, "Open failed", str(exc))
-            return
+            return False
+        if not self._confirm_discard() or self._device_busy:
+            return False
+        self.dump = dump
         self.path = path
         self._dirty = False
         self._rebind_tabs()
@@ -958,6 +984,7 @@ class MainWindow(QMainWindow):
                         ("Preset", "Song", "Setlist", "Page", "IASwitch", "IAMap", "SysexMsg"))
         )
         self._update_title()
+        return True
 
     # --- recent files (QSettings-backed) ---
     def _recent_files(self) -> list[str]:
@@ -1003,14 +1030,13 @@ class MainWindow(QMainWindow):
         if self._device_busy:
             return
         from ..resources import factory_path
-        if not self._confirm_discard():
-            return
         path = factory_path(filename)
         if not os.path.exists(path):
             QMessageBox.critical(self, "Factory defaults missing",
                                  f"Bundled factory file not found:\n{path}")
             return
-        self.load(path)
+        if not self.load(path):
+            return
         # treat as a fresh untitled document so the user can't overwrite the bundled file
         self.path = None
         self._dirty = True
@@ -1222,41 +1248,59 @@ class MainWindow(QMainWindow):
         AboutDialog(self).exec()
 
     def save_file(self):
-        if not self.dump:
+        if self._device_busy or self.dump is None:
             return
         if not self.path:
             return self.save_as()
-        self._backup_before_overwrite(self.path)
-        self.dump.to_file(self.path)
-        self._dirty = False
-        self._update_title()
+        self._save_dump(self.path)
 
     def _backup_before_overwrite(self, path: str, backup_dir: str | None = None):
-        """Best-effort timestamped copy of `path` before an in-place Save overwrites it —
-        mirrors the EEPROM wizard's backup-before-write convention (comms/eeprom.py). Never
-        blocks the save: a backup-folder problem shouldn't stop a routine document save, unlike
-        a hardware write."""
+        """Keep a best-effort timestamped copy before replacing an existing backup."""
         if not os.path.exists(path):
             return
         backup_dir = backup_dir or os.path.expanduser("~/Documents/FAMC/Syx_Backups")
         try:
             os.makedirs(backup_dir, exist_ok=True)
             stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-            shutil.copy2(path, os.path.join(backup_dir, f"{os.path.basename(path)}.{stamp}.bak"))
+            fd, backup = tempfile.mkstemp(prefix=f"{os.path.basename(path)}.{stamp}_",
+                                          suffix=".bak", dir=backup_dir)
+            try:
+                os.close(fd)
+                shutil.copy2(path, backup)
+            except OSError:
+                with suppress(OSError):
+                    os.unlink(backup)
         except OSError:
             pass
 
     def save_as(self):
-        if not self.dump:
+        if self._device_busy or self.dump is None:
             return
         path, _ = QFileDialog.getSaveFileName(self, "Save backup", self.path or "backup.syx",
                                               "Sysex (*.syx)")
-        if path:
-            self.dump.to_file(path)
-            self.path = path
-            self._dirty = False
-            self._update_title()
+        if path and not self._device_busy and self._save_dump(path):
             self._add_recent_file(path)
+
+    def _save_dump(self, path: str) -> bool:
+        try:
+            data = self.dump.to_bytes()
+            target = QSaveFile(path)
+            if not target.open(QIODevice.WriteOnly):
+                raise OSError(target.errorString())
+            if target.write(data) != len(data):
+                error = target.errorString()
+                target.cancelWriting()
+                raise OSError(error)
+            self._backup_before_overwrite(path)
+            if not target.commit():
+                raise OSError(target.errorString())
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.critical(self, "Save failed", str(exc))
+            return False
+        self.path = path
+        self._dirty = False
+        self._update_title()
+        return True
 
     # --- dirty tracking ---
     def mark_dirty(self):

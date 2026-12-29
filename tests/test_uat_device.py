@@ -23,6 +23,7 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pathlib
+import time
 import pytest
 
 pytest.importorskip("PySide6")
@@ -231,7 +232,11 @@ def test_push_all_sends_every_writable_record_edited_or_not(qapp, _silence_dialo
     writable = w._writable_types()
     expected = [fr.to_bytes() for fr in w.dump.frames if fr.type in writable]
     assert w._changed_writable() == []          # nothing edited — the old path would send nothing
-    w.push_all_to_device()
+    # The fake answers immediately. Keep the full write/readback sweep without waiting for
+    # the device's real 200 ms settling delay on each of the hundreds of per-record writes.
+    with monkeypatch.context() as fake_timing:
+        fake_timing.setattr(time, "sleep", lambda _seconds: None)
+        w.push_all_to_device()
     assert len(t.sent) >= len(expected)
     for b in expected:
         assert b in t.sent, "a record from the file was not restored to the device"

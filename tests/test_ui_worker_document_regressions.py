@@ -1,4 +1,7 @@
 """Device workers must retain their document and exact outgoing payloads."""
+from copy import deepcopy
+from types import SimpleNamespace
+
 import pytest
 
 pytest.importorskip("PySide6")
@@ -161,3 +164,86 @@ def test_device_read_never_hides_unsaved_changes(win, monkeypatch, path, edited,
         assert win._changed_writable() == ([preset] if edited else [])
     finally:
         win.transport = None
+
+
+@pytest.mark.parametrize("handshake_raises", [False, True])
+def test_failed_connection_closes_candidate_transport(win, monkeypatch, handshake_raises):
+    from lfeditor import comms
+
+    closed = []
+    port = SimpleNamespace(close=lambda: closed.append(True))
+    messages = []
+    monkeypatch.setattr(comms, "find_serial_ports", lambda: [SimpleNamespace(name="fake")])
+    monkeypatch.setattr(comms, "SerialTransport", lambda _name: port)
+    monkeypatch.setattr(QMessageBox, "critical", lambda _w, title, _msg: messages.append(title))
+    monkeypatch.setattr(QMessageBox, "warning", lambda _w, title, _msg: messages.append(title))
+
+    def handshake(transport, _model):
+        assert transport is port
+        if handshake_raises:
+            raise OSError("port disappeared")
+        return b""
+
+    monkeypatch.setattr(comms, "connect", handshake)
+    win.connect_device()
+    assert win._task.wait(3000)
+    win._test_app.processEvents()
+    assert closed == [True]
+    assert messages == ["Connect failed" if handshake_raises else "Connect"]
+    assert win.transport is None
+    assert win.act_connect.isEnabled()
+
+
+def test_disconnect_failure_releases_session_and_allows_close(win, monkeypatch):
+    from PySide6.QtGui import QCloseEvent
+
+    closed = []
+    errors = []
+
+    def send(_data):
+        raise OSError("port disappeared")
+
+    win.transport = SimpleNamespace(send=send, close=lambda: closed.append(True))
+    monkeypatch.setattr(QMessageBox, "warning", lambda _w, _title, msg: errors.append(msg))
+    monkeypatch.setattr(QMessageBox, "question", lambda *_: QMessageBox.Yes)
+    event = QCloseEvent()
+    win.closeEvent(event)
+    assert event.isAccepted()
+    assert closed == [True]
+    assert errors == ["port disappeared"]
+    assert win.transport is None
+    assert win.act_connect.text() == "Connect"
+
+
+@pytest.mark.parametrize("scoped", [False, True])
+def test_device_read_marks_file_dirty_and_preserves_unread_edits(win, monkeypatch, tmp_path, scoped):
+    from lfeditor import comms
+    from lfeditor.codec import Dump
+
+    target, edited = [f for f in win.dump.frames if f.type == 1][:2]
+    data = target.to_bytes() + b"\x01\x02" + edited.to_bytes()
+    win.dump = Dump.from_bytes(data)
+    target, edited = win.dump.frames
+    win._snapshot_baseline()
+    edited.values[0] ^= 1
+    # The file can be up to date while the device still has a pending edit.
+    win.path = str(tmp_path / "backup.syx")
+    win.save_file()
+    assert not win._dirty
+    received = deepcopy(target)
+    received.values[0] ^= 1
+    win.transport = object()
+    monkeypatch.setattr(comms, "pull_dump", lambda *_a, **_k: Dump(frames=[received]))
+    monkeypatch.setattr(QMessageBox, "information", lambda *_: None)
+    try:
+        if scoped:
+            win.transfer("from", 1, 0)
+        else:
+            win.pull_from_device()
+        assert win._task.wait(3000)
+        win._test_app.processEvents()
+    finally:
+        win.transport = None
+    assert win._dirty
+    assert win._changed_writable() == [edited]
+    assert win.dump.to_bytes() == received.to_bytes() + b"\x01\x02" + edited.to_bytes()

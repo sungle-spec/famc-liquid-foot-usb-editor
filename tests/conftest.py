@@ -24,6 +24,7 @@ requires_rjm = pytest.mark.skipif(
 )
 
 try:
+    from PySide6.QtCore import QEvent
     from PySide6.QtWidgets import QApplication
 except Exception:  # noqa: BLE001 — non-Qt test runs still work without PySide6
     QApplication = None
@@ -44,4 +45,6 @@ def _destroy_leaked_widgets():
             w._dirty = False
         w.close()
         w.deleteLater()
-    app.processEvents()   # run the deferred-delete queue so the widgets are actually freed
+    app.processEvents()
+    # A local processEvents() loop does not dispatch DeferredDelete events.
+    app.sendPostedEvents(None, QEvent.DeferredDelete)
