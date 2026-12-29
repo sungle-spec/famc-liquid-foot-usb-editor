@@ -112,8 +112,10 @@ function onDeviceConnected(on) {
   document.getElementById("btn-to").disabled = !on;
 }
 function onDeviceRead(name, counts) {
+  // A first read is the open document; a read over an open one keeps (or adds) unsaved changes.
+  App.markDirty(App.loaded && (App.dirty || App.session.dirty));
+  App.session.dirty = App.dirty;
   App.loaded = true; App.filename = name; App.recIndex = {};
-  App.markDirty(false);
   document.getElementById("btn-save").disabled = false;
   buildTabStrip();
   selectTab(App.schema.tab_order[0]);
@@ -172,6 +174,7 @@ function saveFile() {
   a.download = (App.filename.replace(/ \(factory\)$/, "") || "backup") + ".syx";
   a.click(); URL.revokeObjectURL(a.href);
   App.markDirty(false);
+  App.session.dirty = false;
 }
 
 function buildTabStrip() {

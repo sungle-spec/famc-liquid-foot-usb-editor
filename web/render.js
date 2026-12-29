@@ -63,7 +63,8 @@ const LFRender = (() => {
       case "int": case "channelname": {
         const inp = el("input"); inp.type = "number";
         if (f.kind === "channelname") { f = Object.assign({ lo: 1, hi: 16, low_nibble: true, plus_one: true }, f); }
-        if (f.lo != null) inp.min = f.lo; if (f.hi != null) inp.max = f.hi;
+        const display_offset = f.plus_one ? 1 : 0;
+        if (f.lo != null) inp.min = f.lo + display_offset; if (f.hi != null) inp.max = f.hi + display_offset;
         inp.value = intDisplay(f, app.get(type, idx, off));
         inp.onchange = () => app.set(type, idx, off, intRaw(f, parseInt(inp.value || "0", 10), app.get(type, idx, off)));
         return inp;

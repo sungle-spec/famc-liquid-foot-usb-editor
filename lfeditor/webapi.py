@@ -32,6 +32,8 @@ class Session:
 
     # ---- frames of a record type, in file order ----
     def _frames(self, type_: int):
+        if self.dump is None:
+            return []
         return [f for f in self.dump.frames if f.type == type_]
 
     def count(self, type_: int) -> int:
@@ -61,7 +63,7 @@ class Session:
 
     def set_str(self, type_: int, idx: int, off: int, length: int, text: str) -> None:
         v = self._values(type_, idx)
-        if v is None:
+        if v is None or off < 0 or length < 0 or off + length > len(v):
             return
         new = encode_ascii(text, length)
         if v[off:off + length] != new:
@@ -207,6 +209,8 @@ class Session:
     def multi_apply(self, type_: int, offset: int, bitmask: int, on: bool, lo: int, hi: int) -> int:
         """Set/clear one flag bit across every record whose 1-based number is in [lo, hi]."""
         changed = 0
+        if self.dump is None:
+            return 0
         for rec in self.dump.records(type_):
             if lo <= rec.number <= hi and offset < len(rec.values):
                 v = rec.values[offset]
@@ -227,6 +231,8 @@ class Session:
     def find(self, text: str = "", types=None, num_min: int = 1, num_max: int = 99999,
              channel=None, msgtype=None, number=None, first_only: bool = False) -> list:
         from . import search
+        if self.dump is None:
+            return []
         ms = search.search(self.dump, text=text, types=types, num_min=num_min, num_max=num_max,
                             channel=channel, msgtype=msgtype, number=number, first_only=first_only)
         return [{"type": m.type_, "type_name": m.type_name, "number": m.number,
@@ -236,6 +242,8 @@ class Session:
                  channel=None, msgtype=None, number=None, first_only: bool = False) -> str:
         """The Find results as CSV — same format as the desktop's 'Export results (CSV)…'."""
         from . import search
+        if self.dump is None:
+            return search.results_csv([])
         ms = search.search(self.dump, text=text, types=types, num_min=num_min, num_max=num_max,
                             channel=channel, msgtype=msgtype, number=number, first_only=first_only)
         return search.results_csv(ms)
@@ -243,10 +251,14 @@ class Session:
     # ---- CSV import / export + reports (reuses ui-free csvio) ----
     def export_text(self, kind: str) -> str:
         from . import csvio
+        if self.dump is None:
+            return ""
         return csvio.export_text(self.dump, kind)
 
     def import_text(self, kind: str, text: str) -> dict:
         from . import csvio
+        if self.dump is None:
+            return {"applied": 0, "warnings": ["no document open"]}
         applied, warnings = csvio.import_text(self.dump, kind, text)
         if applied:
             self.dirty = True
@@ -254,6 +266,8 @@ class Session:
 
     def report_text(self, kind: str) -> str:
         from . import csvio
+        if self.dump is None:
+            return ""
         return csvio.report_text(self.dump, kind)
 
     # ---- Quick Repeated Command Programmer ----
@@ -267,6 +281,8 @@ class Session:
     # ---- Re-order Records ----
     def move_record(self, type_: int, src_num: int, dst_num: int, sync_refs: bool = True) -> dict:
         from . import reorder
+        if self.dump is None:
+            return {}
         res = reorder.move_record(self.dump, type_, src_num, dst_num, sync_refs)
         self.dirty = True
         return dict(res) if isinstance(res, dict) else {}
@@ -298,8 +314,8 @@ class Session:
 
     def dev_per_record_cmds(self) -> list:
         """[[cmd, record_type, count], …] — the 2013-editor-style per-record read path for
-        Song/Setlist/IASwitch (see comms/protocol.py FOOT_PER_RECORD_CMDS): the bulk get-commands
-        above can't reach these, but a request per record, answered on hardware 2026-07-15, can."""
+        Song/Setlist/IASwitch (see comms/protocol.py FOOT_PER_RECORD_CMDS). Used as a fallback
+        when a device does not answer the bulk get-commands for those types."""
         from .comms.protocol import FOOT_PER_RECORD_CMDS
         return [[cmd, rt, count] for cmd, (rt, count) in FOOT_PER_RECORD_CMDS.items()]
 
@@ -307,37 +323,70 @@ class Session:
         from .comms.protocol import per_record_read_command
         return per_record_read_command(cmd, rec_num)
 
-    def dev_ingest_per_record(self, raw) -> bool:
+    def dev_ingest_per_record(self, raw, expected_type=None, expected_rec_num=None) -> bool:
         """Parse one per-record device reply (a genuine .syx frame, no header synthesis needed)
         and merge it into the open document — creating one if `dev_load` hasn't run yet.
-        Returns whether `raw` parsed as a valid record frame."""
+        When `expected_type` / `expected_rec_num` are given, the reply must match that request
+        (same identity check as comms.protocol._matching_record_reply).
+        Returns whether `raw` parsed as a valid matching record frame."""
         from .codec.frame import Frame
-        try:
-            fr = Frame.parse(bytes(raw))
-        except ValueError:
-            return False
+        from .comms.protocol import DEFAULT_MODEL, _matching_record_reply
+        data = bytes(raw)
+        if expected_type is not None and expected_rec_num is not None:
+            fr = _matching_record_reply(data, int(expected_type), int(expected_rec_num), DEFAULT_MODEL)
+            if fr is None:
+                return False
+        else:
+            try:
+                fr = Frame.parse(data)
+            except ValueError:
+                return False
         if self.dump is None:
             self.dump = Dump()
         by_key = {(f.type, f.rec_num): i for i, f in enumerate(self.dump.frames)}
         key = (fr.type, fr.rec_num)
         if key in by_key:
-            self.dump.frames[by_key[key]] = fr
+            i = by_key[key]
+            if self.dump.frames[i].to_bytes() != fr.to_bytes():
+                self.dirty = True
+            self.dump.replace_frame(i, fr)
         else:
             self.dump.frames.append(fr)
+            self.dirty = True
         return True
 
     def dev_load(self, records_by_type) -> dict:
-        """Build a Dump from device-read decoded records {record_type: [[values],…]} and make it
-        the open document, so the whole editor (and Save) works on what the device returned."""
+        """Apply device-read decoded records {record_type: [[values],…]}.
+
+        With no document open, the pull becomes the open document. With a backup already open,
+        matching (type, rec_num) records are overlaid and every other record is kept — the same
+        From LF+ behaviour as the desktop editor. An overlay never clears unsaved edits, and marks
+        the document unsaved when it alters it."""
         from .comms.protocol import _synth_frame, DEFAULT_MODEL
-        from .codec import Dump
-        dump = Dump()
+        incoming = []
         for rtype, lists in dict(records_by_type).items():
             rt = int(rtype)
             for i, values in enumerate(lists):
-                dump.frames.append(_synth_frame(rt, i, [int(v) & 0xFF for v in values], DEFAULT_MODEL))
-        self.dump = dump
-        self.dirty = False
+                incoming.append(_synth_frame(rt, i, [int(v) & 0xFF for v in values], DEFAULT_MODEL))
+        if self.dump is None:
+            self.dump = Dump(frames=incoming)
+            self.dirty = False
+        else:
+            by_key = {(f.type, f.rec_num): f for f in incoming}
+            seen = set()
+            for i, frame in enumerate(self.dump.frames):
+                key = (frame.type, frame.rec_num)
+                repl = by_key.get(key)
+                if repl is not None:
+                    if repl.to_bytes() != frame.to_bytes():
+                        self.dirty = True
+                    self.dump.replace_frame(i, repl)
+                    seen.add(key)
+            for frame in incoming:
+                key = (frame.type, frame.rec_num)
+                if key not in seen:
+                    self.dump.frames.append(frame)
+                    self.dirty = True
         return self.counts()
 
     def dev_write_frame(self, type_: int, idx: int) -> bytes:
@@ -358,7 +407,10 @@ class Session:
         """Write the swept min/max for one pedal into Config record #0's calibration block —
         same offsets the desktop dialog writes (model/expedal.py)."""
         from .model.expedal import CALIBRATION_MAX_OFF, CALIBRATION_MIN_OFF
-        cfg0 = self._frames(4)[0]
+        frames = self._frames(4)
+        if not frames:
+            return
+        cfg0 = frames[0]
         v = cfg0.values
         v[CALIBRATION_MAX_OFF + 2 * pedal_index] = hi & 0xFF
         v[CALIBRATION_MAX_OFF + 2 * pedal_index + 1] = (hi >> 8) & 0xFF

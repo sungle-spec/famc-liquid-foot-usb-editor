@@ -109,9 +109,26 @@ class Frame:
                    values=values, raw=bytes(frame))
 
     def to_bytes(self) -> bytes:
-        """Re-encode this frame. Header comes from `raw`; payload from `values`."""
-        data_off, _len_hi, _ = TYPE_LAYOUT[self.type]
+        """Re-encode this frame. Unmapped header bytes come from `raw`; identity, length and
+        payload come from the dataclass fields so a mutated `values` / `rec_num` still parses."""
+        data_off, len_hi, recnum4 = TYPE_LAYOUT[self.type]
         header = bytearray(self.raw[:data_off])
+        if len(header) < data_off:
+            raise ValueError("frame header is truncated")
+        header[3] = self.dev_id & 0x7F
+        header[5] = self.type
+        header[6] = self.sub
+        if recnum4:
+            header[7] = (self.rec_num >> 12) & 0xF
+            header[8] = (self.rec_num >> 8) & 0xF
+            header[9] = (self.rec_num >> 4) & 0xF
+            header[10] = self.rec_num & 0xF
+        else:
+            header[7] = (self.rec_num >> 4) & 0xF
+            header[8] = self.rec_num & 0xF
+        nv = len(self.values)
+        header[len_hi] = (nv >> 4) & 0xF
+        header[len_hi + 1] = nv & 0xF
         body = values_to_nibbles(self.values)
         return bytes(header + body + bytes([SYSEX_END]))
 

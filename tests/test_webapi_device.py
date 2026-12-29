@@ -214,3 +214,62 @@ def test_dev_ingest_per_record_merges_into_an_open_document_and_replaces_by_key(
 def test_dev_ingest_per_record_rejects_garbage():
     s = _loaded_session()
     assert s.dev_ingest_per_record(b"\xf0\x00\xf7") is False
+
+
+def test_dev_ingest_per_record_rejects_a_reply_for_a_different_record():
+    factory = Dump.from_file(str(FACTORY))
+    song0 = next(f for f in factory.frames if f.type == 2 and f.rec_num == 0)
+    s = _loaded_session()
+    assert s.dev_ingest_per_record(song0.to_bytes(), 2, 1) is False
+    assert s.dev_ingest_per_record(song0.to_bytes(), 2, 0) is True
+
+
+def test_dev_load_overlays_onto_an_open_document():
+    s = _loaded_session()
+    before_songs = len([f for f in s.dump.frames if f.type == 2])
+    preset = s._frames(1)[0]
+    mutated = list(preset.values)
+    mutated[0] = ord("Z")
+    s.dev_load({1: [mutated]})
+    assert s._frames(1)[0].values[0] == ord("Z")
+    assert len([f for f in s.dump.frames if f.type == 2]) == before_songs
+    assert s.dirty is True   # the document no longer matches the opened file
+
+
+@pytest.mark.parametrize("path", ["bulk", "per_record"])
+@pytest.mark.parametrize("edited, device_differs, expected", [
+    (False, False, False), (False, True, True), (True, False, True), (True, True, True)])
+def test_device_read_never_hides_unsaved_changes(path, edited, device_differs, expected):
+    s = _loaded_session()
+    song = s._frames(2)[0]
+    values = list(song.values)
+    if device_differs:
+        values[0] ^= 1
+    if edited:
+        s.set(1, 5, 0, s.get(1, 5, 0) ^ 1)   # a record the read does not cover
+    if path == "bulk":
+        s.dev_load({2: [values]})
+    else:
+        reply = Dump.from_bytes(song.to_bytes()).frames[0]
+        reply.values[:] = values
+        assert s.dev_ingest_per_record(reply.to_bytes(), 2, song.rec_num)
+    assert s.dirty is expected
+    assert (s.save() != FACTORY.read_bytes()) is expected
+
+
+@pytest.mark.parametrize("path", ["bulk", "per_record"])
+def test_device_read_keeps_bytes_between_frames(path):
+    """An overlay swaps frame objects; bytes preserved from the opened file must survive it."""
+    raw = FACTORY.read_bytes()
+    split = raw.index(0xF7) + 1
+    data = raw[:split] + b"\x01\x02" + raw[split:]
+    s = Session()
+    s.load(data)
+    first = s.dump.frames[0]
+    if path == "bulk":
+        assert (first.type, first.rec_num) == (1, 0)
+        s.dev_load({1: [list(first.values)]})
+    else:
+        assert s.dev_ingest_per_record(first.to_bytes(), first.type, first.rec_num)
+    assert s.dump.frames[0] is not first
+    assert s.save() == data

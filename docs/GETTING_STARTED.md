@@ -3,15 +3,16 @@
 Everything you need to go from zero to editing your Liquid Foot+ — pick your platform, launch the
 editor, and (optionally) connect the hardware.
 
-The editor comes in two identical flavours:
+The editor comes in two flavours that share the same codec and tab layout:
 
 | | Best for | Get it |
 |---|---|---|
 | **Desktop app** (macOS / Windows / Linux) | day-to-day use, full device I/O incl. MIDI monitor, EEPROM wizard, live pedal calibration | [Releases](https://github.com/sungle-spec/famc-liquid-foot-editor-builds/releases) |
 | **Web editor** (any modern browser) | nothing to install; device I/O in Chrome/Edge | the hosted page (see below) — or run it locally |
 
-Both are the same code (the web version runs the actual Python codec in your browser via Pyodide),
-so files, features, and layout match 1:1.
+Both run the same Python codec (the web version uses Pyodide), so `.syx` files and tab layout
+match. A few hardware tools stay desktop-only — the EEPROM wizard and USB MIDI Bridge — see
+[PARITY.md](PARITY.md).
 
 ## 1. Launch the desktop app
 

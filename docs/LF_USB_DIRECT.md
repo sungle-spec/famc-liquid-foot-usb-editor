@@ -12,8 +12,9 @@
 > an extra readback-and-compare check the bulk path doesn't need (below).
 
 The Foot reuses the **exact** USB-serial protocol first cracked for the sibling FAMC Liquid
-Router (a separate, private reverse-engineering project); only the **MODEL byte changes**
-(Router `0x7A` → **Foot `0x7C`**) and the device's read-command set / write-ACK behaviour differ.
+Router ([famc-liquid-router-usb-editor](https://github.com/sungle-spec/famc-liquid-router-usb-editor));
+only the **MODEL byte changes** (Router `0x7A` → **Foot `0x7C`**) and the device's read-command
+set / write-ACK behaviour differ.
 
 ## TL;DR
 
@@ -328,7 +329,7 @@ python scripts/lf_usb.py probe                    # probe each get-command indiv
 from lfeditor.comms import SerialTransport, connect, pull_dump, MODEL_FOOT, find_serial_ports
 t = SerialTransport(find_serial_ports()[0].name)
 connect(t, MODEL_FOOT)            # enter Editor Mode
-dump = pull_dump(t, MODEL_FOOT)   # -> codec Dump (Preset/Ext9/Ext10/SysexMsg/Config/IAMap/SongExt11)
+dump = pull_dump(t, MODEL_FOOT)   # -> codec Dump (all USB-readable types, including Page/Song/Setlist/IASwitch)
 t.close()
 ```
 

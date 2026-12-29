@@ -48,3 +48,151 @@ LFRender.renderTab(app, {...tab, columns: []}, 0, root);
 assert.equal(listeners.size, 0);
 '''
     subprocess.run([node, "-e", script, str(renderer)], check=True, capture_output=True, text=True)
+
+
+def test_plus_one_int_fields_use_the_display_range():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node is required for renderer runtime regression")
+    renderer = pathlib.Path(__file__).resolve().parents[1] / "web" / "render.js"
+    script = r'''
+const fs = require('fs'), vm = require('vm'), assert = require('assert');
+class Element {
+  constructor(tag) { this.tag = tag; this.children = []; this.isConnected = true; }
+  appendChild(child) { this.children.push(child); }
+  set innerHTML(_) { this.children = []; }
+}
+global.document = { createElement: tag => new Element(tag) };
+global.window = { addEventListener() {}, removeEventListener() {} };
+vm.runInThisContext(fs.readFileSync(process.argv[1], 'utf8'));
+const app = { get() { return 15; }, set() {} };
+const field = { kind: 'int', offset: 49, lo: 0, hi: 15, plus_one: true };
+const tab = { kind: 'record', type: 4, columns: [[{title: 'MIDI', fields: [field]}]] };
+const root = new Element('root');
+LFRender.renderTab(app, tab, 0, root);
+function findInput(node) {
+  if (node.tag === 'input') return node;
+  for (const child of node.children || []) {
+    const hit = findInput(child);
+    if (hit) return hit;
+  }
+  return null;
+}
+const inp = findInput(root);
+assert.equal(inp.min, 1);
+assert.equal(inp.max, 16);
+assert.equal(inp.value, 16);
+'''
+    subprocess.run([node, "-e", script, str(renderer)], check=True, capture_output=True, text=True)
+
+
+def test_web_handshake_rejects_a_stale_ack():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node is required for renderer runtime regression")
+    serial = pathlib.Path(__file__).resolve().parents[1] / "web" / "serial.js"
+    script = r'''
+const fs = require('fs'), vm = require('vm'), assert = require('assert');
+global.navigator = {};
+global.App = {};
+vm.runInThisContext(fs.readFileSync(process.argv[1], 'utf8'));
+assert.equal(hasEditorHandshake(Uint8Array.from([0xF0, 0x09, 0xF7])), false);
+assert.equal(hasEditorHandshake(Uint8Array.from([0xF0, 0x05, 0x00, 0x7C, 0x00, 0x00, 0xF7])), true);
+'''
+    subprocess.run([node, "-e", script, str(serial)], check=True, capture_output=True, text=True)
+
+
+def _run_serial_js(body):
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node is required for renderer runtime regression")
+    web = pathlib.Path(__file__).resolve().parents[1] / "web"
+    script = r'''
+const fs = require('fs'), vm = require('vm'), assert = require('assert');
+Object.defineProperty(globalThis, 'navigator', { value: {}, configurable: true });
+global.App = {}; global.deviceMsg = () => {}; global.onDeviceRead = () => {};
+vm.runInThisContext(fs.readFileSync(process.argv[1] + '/serial.js', 'utf8')
+  + ';globalThis.Link = WebSerialLink; globalThis.Dev = Device;');
+const reply = (n) => Uint8Array.from([0xF0, 0x22, n, 0xF7]);
+const ACK = Uint8Array.from([0xF0, 0x09, 0xF7]);
+(async () => {
+''' + body + r'''
+})().catch((e) => { console.error(e); process.exit(1); });
+'''
+    result = subprocess.run([node, "-e", script, str(web)], capture_output=True, text=True, timeout=60)
+    assert result.returncode == 0, result.stderr
+
+
+def test_web_per_record_read_survives_a_stray_reply():
+    '''One stale ACK, one late reply and one unanswered slot must cost at most that slot.'''
+    _run_serial_js(r'''
+const link = new Link({}), received = [], wanted = [];
+link.chunks.push(ACK);
+link.drain = async () => new Uint8Array(0);           // no bulk answers: forces the fallback
+const wait = link.drainOneFrame.bind(link);
+link.drainOneFrame = (ms, accept) => wait(60, accept);
+link.write = async (bytes) => {
+  if (bytes[0] !== 1) return;                         // only per-record requests are answered
+  const n = bytes[1];
+  if (n === 3) return;                                // unanswered in time...
+  if (n === 4) link.chunks.push(reply(3));            // ...its reply turns up late
+  link.chunks.push(reply(n));
+};
+const py = (a) => ({ toJs: () => a, destroy() {} });
+App.session = {
+  dev_read_cmds: () => py([[5, 1, 168]]), dev_read_command: () => py(Uint8Array.from([0])),
+  dev_load: () => py(null), dev_per_record_cmds: () => py([[0x0B, 2, 10]]),
+  dev_per_record_command: (cmd, n) => py(Uint8Array.from([1, n])),
+  dev_ingest_per_record(frame, rtype, n) {
+    if (frame[1] !== 0x22 || frame[2] !== n) return false;
+    received.push(n); return true;
+  },
+};
+App.pyodide = { toPy: () => py(null), runPython: () => py({}) };
+Dev.link = link;
+await Dev.pull();
+assert.deepEqual(received, [0, 1, 2, 4, 5, 6, 7, 8, 9]);
+''')
+
+
+def test_web_frame_reader_handles_buffered_split_and_cut_off_frames():
+    _run_serial_js(r'''
+const link = new Link({}), buffer = link.chunks;
+link.chunks.push(Uint8Array.from([...reply(1), ...reply(2), 0xF0, 0x22]));
+assert.deepEqual(await link.drainOneFrame(100), reply(1));
+const start = Date.now();
+assert.deepEqual(await link.drainOneFrame(2000), reply(2));   // already buffered: no new data needed
+assert.ok(Date.now() - start < 1000);
+assert.equal((await link.drainOneFrame(30)).length, 0);       // half a frame is not a reply
+link.chunks.push(Uint8Array.from([3, 0xF7]));
+assert.deepEqual(await link.drainOneFrame(100), reply(3));    // ...and is completed later
+link.chunks.push(Uint8Array.from([0xF0, 0x22, ...reply(4)]));
+assert.deepEqual(await link.drainOneFrame(100), reply(4));    // a cut-off frame costs only itself
+assert.equal(link.chunks, buffer);                            // livecal.js holds this same array
+''')
+
+
+@pytest.mark.parametrize("loaded, badge, session, expected", [
+    (False, False, True, False), (True, False, False, False),
+    (True, True, False, True), (True, False, True, True)])
+def test_web_unsaved_badge_after_a_device_read(loaded, badge, session, expected):
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node is required for renderer runtime regression")
+    source = (pathlib.Path(__file__).resolve().parents[1] / "web" / "app.js").read_text(encoding="utf-8")
+    start = source.index("function onDeviceRead")
+    body = source[start:source.index("\n}", start) + 2]
+    js = lambda b: "true" if b else "false"  # noqa: E731
+    script = f'''
+const assert = require('assert');
+global.document = {{ getElementById: () => ({{}}) }};
+for (const f of ['buildTabStrip', 'selectTab', 'refreshToolbarState', 'setStatus']) global[f] = () => {{}};
+global.App = {{ loaded: {js(loaded)}, dirty: {js(badge)}, session: {{ dirty: {js(session)} }},
+  schema: {{ tab_order: ['x'] }}, markDirty(d) {{ this.dirty = d; }} }};
+{body}
+onDeviceRead('read', {{}});
+assert.equal(App.dirty, {js(expected)});
+assert.equal(App.session.dirty, {js(expected)});
+assert.equal(App.loaded, true);
+'''
+    subprocess.run([node, "-e", script], check=True, capture_output=True, text=True)

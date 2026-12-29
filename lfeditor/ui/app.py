@@ -516,7 +516,7 @@ class MainWindow(QMainWindow):
         return written, failed
 
     def _commit_baseline(self, frames):
-        """Mark `frames` as the new 'unchanged' reference after a successful device write."""
+        """Mark `frames` as the new 'unchanged' reference after a device write or read."""
         for f in frames:
             self._baseline[(f.type, f.rec_num)] = f.to_bytes()
 
@@ -704,11 +704,11 @@ class MainWindow(QMainWindow):
         read_types = self._read_types()
 
         def work(emit):
-            # Bulk types (now including Page/Song/Setlist — see FOOT_READ_CMDS) come back in
+            # Bulk types (including Page/Song/Setlist/IASwitch — see FOOT_READ_CMDS) come back in
             # one shot with no per-record progress needed. The per-record fallback only runs for
-            # whichever types the bulk phase didn't answer (normally just IASwitch, which has no
-            # bulk command at all) — see pull_dump()'s docstring — so progress is reported per
-            # type as it actually happens, not against a fixed 562-request estimate.
+            # whichever of Song/Setlist/IASwitch the bulk phase didn't answer — see pull_dump()'s
+            # docstring — so progress is reported per type as it actually happens, not against a
+            # fixed 562-request estimate.
             def on_progress(cmd, rec_num, count):
                 rtype, _count = FOOT_PER_RECORD_CMDS[cmd]
                 tname = TYPE_NAMES.get(rtype, f"type{rtype}")
@@ -719,19 +719,15 @@ class MainWindow(QMainWindow):
         def ok(dev):
             if self.dump is None:
                 self.dump = dev
+                self._rebind_tabs()
+                self._snapshot_baseline()   # device is now the reference for "changed"
+                self._dirty = False
+                self._update_title()
                 note = "Loaded device records, including Songs/Set-Lists/IA-Switches/Pages."
             else:
-                by_key = {(f.type, f.rec_num): f for f in dev.frames}
-                for i, f in enumerate(self.dump.frames):
-                    repl = by_key.get((f.type, f.rec_num))
-                    if repl is not None:
-                        self.dump.frames[i] = repl
+                self._overlay_device_records(range(len(self.dump.frames)), dev.frames)
                 note = (f"Overlaid {len(dev.frames)} device records onto the loaded backup "
                         f"(types {sorted(read_types)}).")
-            self._rebind_tabs()
-            self._snapshot_baseline()   # device is now the reference for "changed"
-            self._dirty = False
-            self._update_title()
             self._refresh_conn_label()
             QMessageBox.information(self, "From LF+", note)
 
@@ -901,24 +897,35 @@ class MainWindow(QMainWindow):
                 on_progress=on_progress))
 
         def ok(dev):
-            by_key = {(f.type, f.rec_num): f for f in dev.frames if f.type == type_}
-            n = 0
-            ordinal = -1
-            for i, f in enumerate(self.dump.frames):
-                if f.type != type_:
-                    continue
-                ordinal += 1
-                if kind == "from" and ordinal != index:
-                    continue
-                repl = by_key.get((f.type, f.rec_num))
-                if repl is not None:
-                    self.dump.frames[i] = repl
-                    n += 1
-            self._rebind_tabs()
-            self._snapshot_baseline()
+            indices = [i for i, f in enumerate(self.dump.frames) if f.type == type_]
+            if kind == "from":
+                indices = indices[index:index + 1]
+            n = self._overlay_device_records(indices, dev.frames)
             QMessageBox.information(self, "From LF+", f"Read {n} {tname} record(s) from the device.")
 
         self._run_device(work, ok, f"reading {tname}…", "From LF+ failed", wants_progress=True)
+
+    def _overlay_device_records(self, indices, dev_frames) -> int:
+        """Replace the open document's records at `indices` with their device versions.
+
+        Only the records actually read become the new "unchanged" reference, so edits to every
+        other record can still be sent. A read never clears unsaved changes, and it counts as one
+        itself when it alters the document. Returns how many records were read."""
+        by_key = {(f.type, f.rec_num): f for f in dev_frames}
+        read, changed = [], False
+        for i in indices:
+            old = self.dump.frames[i]
+            new = by_key.get((old.type, old.rec_num))
+            if new is None:
+                continue
+            changed = changed or new.to_bytes() != old.to_bytes()
+            self.dump.replace_frame(i, new)
+            read.append(new)
+        self._rebind_tabs()
+        self._commit_baseline(read)
+        if changed:
+            self.mark_dirty()
+        return len(read)
 
     # --- file ops ---
     def open_file(self):

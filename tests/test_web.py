@@ -74,6 +74,25 @@ def test_session_load_save_is_byte_exact(path):
     assert s.save() == data, "web Session did not round-trip byte-exact"
 
 
+def test_session_set_str_rejects_writes_past_the_record():
+    s = Session()
+    s.load(pathlib.Path(FACTORY).read_bytes())
+    before = s.save()
+    s.set_str(1, 0, 200, 8, "PASTEND!")
+    assert s.save() == before
+    assert s.dirty is False
+
+
+def test_session_tools_are_safe_with_no_document():
+    s = Session()
+    assert s.find() == []
+    assert s.export_text("presets") == ""
+    assert s.report_text("presets") == ""
+    assert s.import_text("presets", "x")["applied"] == 0
+    assert s.move_record(1, 1, 2) == {}
+    assert s.multi_apply(1, 41, 1, True, 1, 10) == 0
+
+
 def test_session_edit_persists_and_sets_dirty():
     s = Session()
     s.load(pathlib.Path(FACTORY).read_bytes())

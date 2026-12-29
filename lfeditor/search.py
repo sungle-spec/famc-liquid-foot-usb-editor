@@ -115,7 +115,10 @@ def search(dump, *, text: str = "", types=None, num_min: int = 1, num_max: int =
             for label, start, count in CMD_SOURCES.get(type_, []):
                 for i in range(count):
                     o = start + i * 4
-                    func, b1, b2, b3 = rec.values[o:o + 4]
+                    chunk = rec.values[o:o + 4]
+                    if len(chunk) < 4:
+                        continue
+                    func, b1, b2, b3 = chunk
                     if func != FUNC_MIDI:
                         continue
                     if _cmd_matches(b1, b2, b3, channel, msgtype, number):

@@ -268,7 +268,8 @@ write, EEPROM backup location, and more): **[EEPROM_SWITCH.md](EEPROM_SWITCH.md)
 2. **From LF+** — reads every USB-exposed record type and overlays it onto the open document,
    including Songs / Set-Lists / Pages / IA-Slots (all bulk commands, hardware-confirmed
    2026-07-16), with a slower per-record pass (confirmed on hardware 2026-07-15) as an automatic
-   fallback for any of those a device doesn't answer over bulk.
+   fallback for any of those a device doesn't answer over bulk. Unsaved edits stay marked as
+   unsaved, and so does a file the read has changed.
 3. **To LF+** — writes **every record you've changed** since the last Open / From LF+, listed
    in a confirmation first. Each write is acknowledged by the device; per-record types
    (Songs/Set-Lists/IA-Slots) are additionally read back and compared before being called

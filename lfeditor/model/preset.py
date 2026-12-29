@@ -186,10 +186,14 @@ class Preset(Record):
     # --- initial IA-slot on/off states (bitfield at value[24:32]) ---
     def ia_on(self, slot: int) -> bool:
         """slot is 1-based (1..60)."""
+        if not 1 <= slot <= NUM_IA_SLOTS:
+            raise ValueError(f"IA slot {slot} is out of range 1..{NUM_IA_SLOTS}")
         byte, bit = divmod(slot - 1, 8)
         return bool(self.values[IA_ONSTATE_OFF + byte] & (1 << bit))
 
     def set_ia_on(self, slot: int, on: bool) -> None:
+        if not 1 <= slot <= NUM_IA_SLOTS:
+            raise ValueError(f"IA slot {slot} is out of range 1..{NUM_IA_SLOTS}")
         byte, bit = divmod(slot - 1, 8)
         off = IA_ONSTATE_OFF + byte
         if on:
@@ -201,7 +205,10 @@ class Preset(Record):
     def command(self, row: int) -> tuple[int, int, int, int]:
         """Return the raw (func, b1, b2, b3) tuple for command `row` (0-based)."""
         o = CMDS_OFF + row * 4
-        return tuple(self.values[o:o + 4])  # type: ignore[return-value]
+        chunk = list(self.values[o:o + 4])
+        if len(chunk) < 4:
+            chunk.extend([0] * (4 - len(chunk)))
+        return tuple(chunk)  # type: ignore[return-value]
 
     def command_text(self, row: int) -> str:
         """Human-readable summary of command `row` ("" when empty)."""

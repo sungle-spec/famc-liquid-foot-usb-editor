@@ -37,7 +37,7 @@ def midi_command(msgtype: int, channel: int, data1: int, data2: int) -> list[int
 
 
 def ia_command(func: int, slot: int) -> list[int]:
-    """Build a 4-byte IA-trigger command (func 10..14); b1 holds the IA-slot number."""
+    """Build a 4-byte IA-trigger command (func 10..12, 21, 56); b1 holds the IA-slot number."""
     return [func & 0xFF, slot & 0xFF, 0, 0]
 
 
