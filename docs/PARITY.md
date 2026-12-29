@@ -8,7 +8,7 @@ codec/model, so the data layer is identical by construction. This doc tracks **U
 
 Legend: ✅ matches · ⚠️ partial · ❌ not yet ported · 🔌 deferred (needs WebSerial device I/O)
 
-## Per-tab layout + fields (11/11 match)
+## Per-tab layout and fields
 
 | # | Tab | Native source | Web | Status |
 |---|-----|---------------|-----|--------|
@@ -17,7 +17,7 @@ Legend: ✅ matches · ⚠️ partial · ❌ not yet ported · 🔌 deferred (ne
 | 3 | IA-Slot | `specs._iaslot_tab` | schema | ✅ settings column + On/Bypass command tables |
 | 4 | IA-Maps | `specs._iamap_tab` | schema | ✅ 60-slot ×6 mapping picker |
 | 5 | Midi/Groups | `tabs/midi_groups_tab.py` (bespoke) | `renderMidiGroups` | ✅ 2×8 channel grid (BANK-spanning header, +1 col), Exclusive Group 0–180 numbers, Grouped IA config |
-| 6 | Global | `specs._global_tab` (GlobalSpec) | schema | ✅ all 5 columns/sections and Send/Get Settings buttons (WebSerial connection required) |
+| 6 | Global | `specs._global_tab` (GlobalSpec) | schema | Five columns in both. Web Get Settings starts a full read and bulk Send Settings is unavailable. |
 | 7 | Songs | `specs._songs_tab` | schema | ✅ slot picker + LCD labels + command table + params |
 | 8 | Pages | `tabs/pages_tab.py` (bespoke) | `renderPages` | ✅ 12-button bottom-up board, Page Groups navigator, switch glyphs, drag-swap (Shift=copy), Page Parameters + Button Definition |
 | 9 | Sysex Msgs | `specs._sysex_tab` | schema | ✅ hex grid + Pre/Post links + Auto-Create MMC |
@@ -61,7 +61,7 @@ and **hover tooltips** on every control from the same curated `ui/help_text.py` 
 | **Quick Repeated Command Programmer** | ✅ | ✅ | reuses `quickprog.py` |
 | **Re-order Records** | ✅ | ✅ | reuses `reorder.py` (with ref-sync) |
 | Drag-drop slot assign (Q-LIST → slot/command) | ✅ | ✅ | Q-LIST items drag onto slot pickers + command rows; Pages tile drag-swap |
-| Device I/O: Connect + From/To LF+ | ✅ (USB-serial) | ✅ | WebSerial (`web/serial.js` + `webapi.dev_*`); hardware-verified 2026-07-13, write gated. See [WEBSERIAL.md](WEBSERIAL.md) |
+| Device I/O: Connect + From/To LF+ | USB serial | WebSerial | Desktop has per-type and complete transfers. Both overlay a read onto the open document; the web applies it only once the whole read has finished. Web writes are one record at a time. See [WEBSERIAL.md](WEBSERIAL.md). |
 | IA-Slot **Sync effect follows Sync device** (Axe-Fx III / II / Kemper tables) | ✅ | ✅ | `DependentEnumField` (desktop) · `options_by` + `lf-set` event (web); same schema |
 | MIDI Monitor / Pass-Thru | implemented | implemented | web uses Web MIDI independently of WebSerial (`midimonitor.js`) |
 | Live expression-pedal calibration | implemented | implemented | web uses WebSerial (`livecal.js`); source availability does not establish hardware validation |
@@ -71,14 +71,12 @@ and **hover tooltips** on every control from the same curated `ui/help_text.py` 
 
 ## Summary
 
-- **Layouts: 11/11 tabs match** the native build pixel-for-pixel (sections, fields, labels, ordering,
-  LED toggles, bespoke Pages/Midi-Groups). Editing is byte-exact in both.
-- **Functionality: full offline parity.** All of the native app's auxiliary tools — Q-LIST/Find,
-  record copy/paste/clear, raw view, multi-apply, CSV import/export, reports, quick-programmer,
-  reorder — are now ported to the web. They go through `webapi.py`, reusing the existing pure-Python
-  modules (`record_ops`, `csvio`, `search`, `quickprog`, `reorder`) so there is no logic re-write and
-  no drift. Q-LIST drag-onto-slot/command and the full Find / Q-LIST dialog (command filter + results
-  CSV) are ported too. Both builds passed the same UAT plan — see [UAT.md](UAT.md).
+- **Layouts:** both builds expose the same 11 tabs, with shared field definitions for the
+  schema-driven tabs and separate UI implementations. Editing uses the same codec.
+- **Offline editing:** both versions include Q-LIST/Find, record copy/paste/clear, raw view,
+  multi-apply, CSV import/export, reports, the quick programmer and reorder. The web UI calls
+  the shared Python editing tools through `webapi.py`. See [UAT.md](UAT.md) for the dated
+  acceptance-test results.
 - **Device I/O**: Connect / From-To LF+ work in both (web via WebSerial, hardware-verified
   2026-07-13 for the then-exposed read set; see [WEBSERIAL.md](WEBSERIAL.md) for scope). Web MIDI
   monitoring and WebSerial live calibration are implemented. The EEPROM wizard and USB MIDI

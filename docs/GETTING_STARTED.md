@@ -3,7 +3,7 @@
 Everything you need to go from zero to editing your Liquid Foot+ — pick your platform, launch the
 editor, and (optionally) connect the hardware.
 
-The editor comes in two flavours that share the same codec and tab layout:
+The editor comes in two versions that share the same codec and tab layout:
 
 | | Best for | Get it |
 |---|---|---|
@@ -11,16 +11,16 @@ The editor comes in two flavours that share the same codec and tab layout:
 | **Web editor** (any modern browser) | nothing to install; device I/O in Chrome/Edge | the hosted page (see below) — or run it locally |
 
 Both run the same Python codec (the web version uses Pyodide), so `.syx` files and tab layout
-match. A few hardware tools stay desktop-only — the EEPROM wizard and USB MIDI Bridge — see
-[PARITY.md](PARITY.md).
+match. A few hardware tools stay desktop-only, namely the EEPROM wizard and USB MIDI Bridge. See the
+[feature comparison](PARITY.md) for those and for differences in device transfers.
 
 ## 1. Launch the desktop app
 
 ### macOS
 
-1. Download the mac zip from the [Releases page](https://github.com/sungle-spec/famc-liquid-foot-editor-builds/releases), unzip, and drag **LF+ Editor (native).app** to Applications.
-2. First launch: the app is unsigned, so **right-click → Open → Open** (or clear quarantine with
-   `xattr -dr com.apple.quarantine "LF+ Editor (native).app"`).
+1. Download the `macos-arm64.zip` for Apple silicon from the [Releases page](https://github.com/sungle-spec/famc-liquid-foot-editor-builds/releases), unzip, and drag **LF+ Editor (native).app** to Applications.
+2. If macOS blocks the unnotarized app, try opening it and then use **System Settings →
+   Privacy & Security → Open Anyway**. [Apple's first-launch instructions](https://support.apple.com/en-us/102445)
 3. **File → Load Factory Defaults** picks a starting rig, or **File → Open…** loads your `.syx`
    backup.
 
@@ -43,9 +43,16 @@ match. A few hardware tools stay desktop-only — the EEPROM wizard and USB MIDI
 ```bash
 git clone https://github.com/sungle-spec/famc-liquid-foot-usb-editor
 cd famc-liquid-foot-usb-editor
-python3 -m venv .venv && source .venv/bin/activate    # Python 3.11+
-pip install -r requirements-dev.txt
-python -m lfeditor                                    # or: python -m lfeditor yourbackup.syx
+```
+
+Create and activate a Python 3.12 virtual environment to match CI.
+
+- **macOS/Linux** — `python3.12 -m venv .venv`, then `source .venv/bin/activate`.
+- **Windows PowerShell** — `py -3.12 -m venv .venv`, then `.\.venv\Scripts\Activate.ps1`.
+
+```bash
+python -m pip install -r requirements.txt
+python -m lfeditor                  # or: python -m lfeditor yourbackup.syx
 ```
 
 ## 2. Launch the web editor
@@ -55,7 +62,7 @@ python -m lfeditor                                    # or: python -m lfeditor y
 - **Locally:**
 
   ```bash
-  python web/make_bundle.py      # one-time: packs the Python core for the browser
+  python web/make_bundle.py      # run again after changes to lfeditor/
   python web/devserver.py        # serves http://localhost:8000
   ```
 

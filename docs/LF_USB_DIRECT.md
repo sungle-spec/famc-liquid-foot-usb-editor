@@ -134,7 +134,7 @@ record number exactly** (verified: requesting recnum=1 returns the on-disk `rec_
 This is why the original editor could transfer Songs/Set-Lists over USB and the bulk-only path
 couldn't — see `lfeditor/comms/protocol.py`'s `FOOT_PER_RECORD_CMDS` / `pull_records_per_record`
 / `pull_one_record_per_record`, wired into the desktop app and the web WebSerial bridge
-(`lfeditor/webapi.py`'s `dev_per_record_cmds`/`dev_per_record_command`/`dev_ingest_per_record`,
+(`lfeditor/webapi.py`'s `dev_per_record_cmds`/`dev_per_record_command`/`dev_begin_pull`,
 `web/serial.js`'s `Device.pull()`). Song/Setlist/IASwitch each later gained a bulk command too
 (0x08/0x09/0x06 — see "Bulk Page/Song/Setlist/IASwitch" below), so as of 2026-07-16 this
 ~562-round-trip path (254+128+180 records) is a **fallback**, only exercised for whichever of

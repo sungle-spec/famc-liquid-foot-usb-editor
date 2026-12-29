@@ -19,8 +19,10 @@ python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements-dev.txt
 python -m lfeditor                 # launches the editor
 python -m lfeditor path/to/rig.syx # …or open a backup directly
-pytest tests/                      # run the test suite
 ```
+
+See [Testing the source](docs/BUILD.md#testing-the-source) for the CI-equivalent test command
+and smoke tests.
 
 ## Install & run (standalone download — no Python)
 
@@ -33,20 +35,21 @@ Grab the bundle for your OS from the latest release on the
   VCP driver for its USB-serial port to appear — [install steps](docs/GETTING_STARTED.md#3-windows-install-the-ftdi-vcp-driver-first).
 - **Linux** — `chmod +x …-x86_64.AppImage` and run it. For serial access add yourself to the
   `dialout` group once: `sudo usermod -aG dialout $USER` (then log out/in).
-- **macOS** — unzip and move `LF+ Editor (native).app` to Applications. It's un-notarised, so the
-  first launch needs **right-click → Open → Open** (or
-  `xattr -dr com.apple.quarantine "LF+ Editor (native).app"`).
+- **macOS** — the download is for Apple silicon. Unzip and move `LF+ Editor (native).app`
+  to Applications. [First-launch steps](docs/GETTING_STARTED.md#macos)
 
 **Verify your download** (optional): each release includes `SHA256SUMS.txt`. With it and the
-bundle in the same folder, run `sha256sum -c SHA256SUMS.txt` (macOS: `shasum -a 256 -c
-SHA256SUMS.txt`) — it should report `OK`.
+bundle in the same folder, check its entry in `SHA256SUMS.txt`. If you downloaded only one
+asset, compute its hash with `sha256sum <filename>` (macOS: `shasum -a 256 <filename>`,
+Windows PowerShell: `Get-FileHash -Algorithm SHA256 <filename>`) and compare it to the
+line for that file.
 
 Building the bundles yourself is covered in [docs/BUILD.md](docs/BUILD.md).
 
 ## Use it in a browser (no install)
 
 A **web version** runs the same editor entirely in your browser — open it, load a `.syx`, edit, and
-download the result, all offline. It's a **pixel-for-pixel port of all 11 tabs** plus the desktop's
+download the result. Startup fetches Pyodide and the editor bundle. The web build has all 11 tabs and the
 tools: Q-LIST search, Find, copy/paste/clear, raw view, multi-apply, CSV import/export, reports,
 the Quick Command Programmer and Re-order Records, and drag-a-record-onto-a-slot. Device read/write
 over USB works too (WebSerial; Chrome/Edge only, verified on real hardware — still keep a backup:
@@ -92,7 +95,7 @@ The toolbar carries the same icon buttons as the original LF+ Editor:
   to jump to it; click a **type button** (Preset / Songs / Set-List / IA-Slot / IA-Maps / Pages /
   Sysex) to switch to that tab; **filter** by name or number; or **drag** an item onto a slot picker
   / command row. The record spinner in each tab's header still steps through records too.
-- **Connect · From LF+ · To LF+** — device I/O.
+- **Connect · Get All from LF+ · Send Edits to LF+ · Send All to LF+** — device I/O.
 
 > To copy/paste plain **text** inside a field (a name, a label), use the normal `Cmd+C` / `Cmd+V`
 > — the icon Copy/Paste are for whole records, exactly as in the original.
@@ -137,7 +140,9 @@ The toolbar carries the same icon buttons as the original LF+ Editor:
   to Factory / Load Firmware* are shown but disabled in this build (device-side resets and
   firmware flashing aren't enabled yet — the protocol is known but not yet confirmed on hardware;
   for firmware use the separate [Firmware Loader](docs/FIRMWARE_LOADER.md)).
-- **Complete Transfers** — Get All from LF+ / **Send Edits to LF+** (only the records you changed) / **Send All to LF+** (writes every record in the open file, so a `.syx` backup can be restored). Long sends show a progress bar plus *Sending N of M (p%) · record · elapsed · ~time left* in the status bar.
+- **Complete Transfers** — Get All from LF+ / **Send Edits to LF+** (changed USB-writable
+  records) / **Send All to LF+** (all USB-writable records in the open file). Long sends display
+  progress, the current record, elapsed time and estimated time left.
 - **Settings** — **Show raw bytes** toggles the raw-decoded-values table on every tab (off by
   default). **Name updates (IA-Slot / Page)** chooses when renamed IA-Slots/Pages appear in the
   IA-Maps, Preset and Pages dropdowns: *Original* (on file load only — the default), *Automatic*,
@@ -176,17 +181,17 @@ bytes — it stays as a safety net so nothing is ever hidden, and edits there re
 
 ## Talking to hardware
 
-The toolbar's **Connect / From LF+ / To LF+** buttons drive the device over USB-serial (protocol
-confirmed on a real Liquid Foot+ — see [docs/LF_USB_DIRECT.md](docs/LF_USB_DIRECT.md)):
+The toolbar's connection and transfer controls use USB serial. See
+[docs/LF_USB_DIRECT.md](docs/LF_USB_DIRECT.md) for the hardware evidence.
 
 1. **Connect** — opens the FTDI serial port and handshakes the device into *Editor Mode* (its LCD
    shows "Editor Mode [sel] to exit"). The status bar turns green.
-2. **From LF+** — pulls the device's live records, including Songs, Set-Lists, Pages and IA-Slots,
+2. **Get All from LF+** — pulls the device's live records, including Songs, Set-Lists, Pages and IA-Slots,
    and **overlays them onto the backup you have open**. These four types have bulk USB read
    commands; Songs, Set-Lists and IA-Slots also have a per-record fallback when bulk replies are
    absent. Save a `.syx` afterwards to keep the pull.
-3. **To LF+** — writes **every record you've edited** since the last Open or From LF+ (it tracks
-   changes per record), after a confirm that lists what will be written. Each write is **surgical**
+3. **Send Edits to LF+** — writes changed USB-writable records after a confirmation that lists
+   what will be written. Each write is **surgical**
    and the device acknowledges it (`F0 09 F7`). Writable types are the ones the device can read back
    (including Song, Set-List, Page, IA-Slot and the Global/Config-backed tabs). Device I/O runs
    on a background thread, so the window stays

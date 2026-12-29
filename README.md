@@ -28,9 +28,9 @@ Offline editing, desktop transfers and a browser editor are implemented. Remaini
 External Device Definitions, selective export, Undo/Redo, device-side operations and external-device
 sync import; see [the original-editor gap analysis](docs/ORIGINAL_EDITOR_GAP_ANALYSIS.md).
 
-The [code and repository audit](docs/AUDIT_AND_REFACTOR.md) records the November 2026 refactor,
-regression coverage and remaining limitations. Local runs include private fixtures that are absent
-from public CI, so the two test totals differ.
+The [code and repository audit](docs/AUDIT_AND_REFACTOR.md) records the November 2026 reviews,
+including the v0.0.22 follow-up on desktop file handling, WebSerial, Pages and firmware inspection.
+Local runs include private fixtures beyond those available in public CI.
 
 | Phase | State |
 |---|---|
@@ -209,7 +209,7 @@ as Releases on the **[builds repo](https://github.com/sungle-spec/famc-liquid-fo
 |----|----------|-------------------|
 | Windows | `…-windows-x64.zip` → run `LFPlusEditor.exe` | unsigned: SmartScreen → *More info → Run anyway*. Needs the FTDI VCP driver for USB-serial. |
 | Linux | `…-x86_64.AppImage` → `chmod +x` and run | add yourself to `dialout` for serial: `sudo usermod -aG dialout $USER` |
-| macOS | `…-macos-arm64.zip` → `LF+ Editor (native).app` | unsigned: right-click → **Open → Open** |
+| macOS | `…-macos-arm64.zip` → `LF+ Editor (native).app` | not notarized: see the [first-launch steps](docs/GETTING_STARTED.md#macos) |
 
 Every bundle is smoke-tested in CI on its own OS (`--selftest`) before it is packaged, and the
 frozen app has been verified feature-for-feature against `python -m lfeditor` — see the

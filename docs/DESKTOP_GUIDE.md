@@ -52,7 +52,7 @@ when a parameter name is opaque, hold the pointer over it.
 | **Paste** | overwrite the current record's *content* with the buffer; the slot number stays; same record type only (`Cmd/Ctrl+Shift+V`) |
 | **Find** | the Find / Q-LIST search window (`Cmd/Ctrl+F`) |
 | **Q-LIST** | show/hide the record navigator dock |
-| **Connect · From LF+ · To LF+** | device link over USB-serial (section 4) |
+| **Connect · Get All from LF+ · Send Edits to LF+ · Send All to LF+** | device link and complete transfers over USB-serial (section 4) |
 
 > Whole-record Copy/Paste never touches the OS clipboard — normal `Cmd/Ctrl+C/V` still works
 > for text inside a field.
@@ -63,7 +63,7 @@ when a parameter name is opaque, hold the pointer over it.
 
 Number spinner (type a number or step), **Name** (16 chars) and **Nick** (8 chars — what the
 hardware LCD shows), and four transfer buttons: **To LF+ / From LF+** move *this* record,
-**All To LF+ / All From LF+** run the complete transfers (same as the *Complete Transfers* menu).
+**All To LF+ / All From LF+** transfer records of the current tab's type.
 
 ### The Q-LIST dock
 
@@ -83,7 +83,7 @@ it, or drop an **IA-Slot** onto a command-table row to write an "IA ON Trig" com
 | **Utilities** | Quick Repeated Command Programmer… · Re-order Records (Save / Sync)… · MIDI Monitor / Pass-Thru… |
 | **Hardware** | Device Connection Setup… (EEPROM wizard) · Connect / Disconnect · Get All from LF+ · Send Edits to LF+ · Send All to LF+ · *(Reset Config / Reset to Factory / Load Firmware are visible but disabled — device resets and firmware flashing are deliberately not enabled)* |
 | **Reports** | Preset report… · Song report… · Set-List report… · IA-Slot report… · IA-Map report… — human-readable CSV summaries with references resolved to names |
-| **Complete Transfers** | Get All from LF+ · Send Edits to LF+ (only changed records) · Send All to LF+ (writes every record in the open file — restores a `.syx` backup) |
+| **Complete Transfers** | Get All from LF+ · Send Edits to LF+ (changed USB-writable records) · Send All to LF+ (all USB-writable records in the open file) |
 | **Settings** | Show raw bytes · Q-LIST · Name updates (IA-Slot / Page) |
 | **Help** | About / License |
 
@@ -183,8 +183,8 @@ the picker, e.g. "#22 KARMA for Triton → Map 009"), so while you work in the c
 labels are the ones that preset will actually use; it is greyed out until a file is open, and it
 ignores this page's Force IA map (Auto is the one that follows it). **No map** labels
 choice `N` with IA-Slot `N`. Or pick any map. This only changes the labels you see: it is not
-stored in the file and never changes a button's saved value. Edits to a map on the IA-Maps tab, or
-to IA-Slot names, show here when you return to the Pages tab.
+stored in the file and never changes a button's saved value. Edits to a map on the IA-Maps tab
+show here when you return to Pages. IA-Slot and Page renames follow the Name updates setting below.
 
 ### Keep IA-Slot and Page names current
 
@@ -265,19 +265,23 @@ write, EEPROM backup location, and more): **[EEPROM_SWITCH.md](EEPROM_SWITCH.md)
 
 1. **Connect** — opens the port and puts the unit into *Editor Mode* (its LCD says so; the
    status dot goes green).
-2. **From LF+** — reads every USB-exposed record type and overlays it onto the open document,
+2. **Get All from LF+** — reads every USB-exposed record type and overlays it onto the open document,
    including Songs / Set-Lists / Pages / IA-Slots (all bulk commands, hardware-confirmed
    2026-07-16), with a slower per-record pass (confirmed on hardware 2026-07-15) as an automatic
-   fallback for any of those a device doesn't answer over bulk. Unsaved edits stay marked as
-   unsaved, and so does a file the read has changed.
-3. **To LF+** — writes **every record you've changed** since the last Open / From LF+, listed
-   in a confirmation first. Each write is acknowledged by the device; per-record types
+   fallback for Songs, Set-Lists and IA-Slots when bulk replies are absent. Unsaved edits stay
+   marked as unsaved, and so does a file the read has changed. With no file open, the read becomes
+   a new unsaved document.
+3. **Send Edits to LF+** — lists the changed USB-writable records in a confirmation before writing
+   them. Each write is acknowledged by the device. The per-record types
    (Songs/Set-Lists/IA-Slots) are additionally read back and compared before being called
    confirmed.
 4. **Disconnect** — tells the unit to leave Editor Mode and closes the port cleanly. Avoid
    rapid reconnect cycles.
 
-The toolbar and Hardware menu have three transfer buttons. **Get All from LF+** reads everything from the device into the open file. **Send Edits to LF+** writes only the records you changed. **Send All to LF+** writes *every* record in the open file, edited or not, so you can open a `.syx` backup and restore the whole unit. (The per-tab To / From / All To / All From LF+ buttons still move one record or one type at a time.) Complete Transfers ▸ Get All / Send Edits / Send All are the same three actions.
+The toolbar, Hardware menu and Complete Transfers menu offer the same three actions.
+**Get All from LF+** reads USB-exposed records. **Send Edits to LF+** writes changed records
+of USB-writable types. **Send All to LF+** writes every USB-writable record in the open file,
+so you can use it to restore those records from a `.syx` backup.
 
 **Progress on long transfers.** While records are being sent (a full restore can be 2,000+ records and take many minutes) the status bar shows a progress bar and a live line such as *Sending 123 of 2,346 (5%) · Song #5 · 1:23 elapsed · ~18:40 left*. The time-left estimate appears after a few records. Don't unplug the device until it finishes.
 

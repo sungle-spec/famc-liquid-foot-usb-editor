@@ -33,11 +33,11 @@ native OS-level library you install yourself, and only on macOS.
 
 ## What happens when you click Enable or Revert
 
-1. **A full EEPROM backup is read and saved first**, unconditionally — before anything is
-   written, and even if the write is later refused or fails. Saved to
+1. You get a confirmation dialog describing what will change.
+2. **After you confirm, a full EEPROM backup is read and saved before the write.** If the
+   backup fails, the write stops. Backups go to
    `~/Documents/FAMC/EEPROM_Backups/`, timestamped per attempt
    (`lf_eeprom_<pid>_<timestamp>.bin`).
-2. You get an explicit confirmation dialog describing exactly what's about to change.
 3. The PID field is rewritten via `pyftdi`'s `set_property("product_id", ...)` + `commit()`.
    `commit()` recomputes the EEPROM CRC and **reads the data back to verify the write actually
    landed** — it raises an error rather than silently leaving the EEPROM in a bad state if the

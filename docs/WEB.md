@@ -1,11 +1,10 @@
 # Web version of the LF+ Editor
 
 A browser build of the editor that runs entirely client-side — nothing to install. Open it, load a
-`.syx`, edit, and download the result, all offline. It is a **pixel-for-pixel port of the desktop
-build**: all 11 tabs, the same fields/labels/rocker toggles, the graphical Pages editor and the 2×8
-Midi/Groups grid, plus the desktop's auxiliary tools. See [PARITY.md](PARITY.md) for the full
-desktop↔web comparison and [UAT.md](UAT.md) for the acceptance-test plan that was run against both
-builds (identical steps, matching results).
+`.syx`, edit, and download the result locally. Startup fetches Pyodide and the editor bundle.
+The browser build includes all 11 tabs, the graphical Pages editor, the 2×8 Midi/Groups grid
+and the main editing tools. See [PARITY.md](PARITY.md) for the desktop↔web comparison and
+[UAT.md](UAT.md) for the historical acceptance-test results.
 
 > **Using the editor?** This page is the technical/architecture doc. The user manual — quick start,
 > screenshots, and step-by-step scenarios — is **[WEB_GUIDE.md](WEB_GUIDE.md)**.
@@ -81,15 +80,17 @@ python web/devserver.py 8000         # no-cache static server (plain http.server
 `python -m http.server` heuristically caches `app.js`/`render.js` and serves stale code). The asset
 `<script>`/`<link>` tags also carry a `?v=` query that is bumped on change.
 
-`web/selftest.html` boots Pyodide, loads a factory file, and asserts a byte-exact round-trip in the
-browser — the web analogue of the desktop `--selftest`. The Qt-free layer is covered by
+`http://localhost:8000/selftest.html` boots Pyodide and checks the schema, a byte-exact factory
+round-trip, and edit persistence. The Linux source CI job checks JavaScript syntax and the ZIP
+build. Run the browser self-test separately to exercise Pyodide. The Qt-free layer is covered by
 `tests/test_web.py` (schema validity, offsets in range, `Session` round-trip, and the copy/paste,
 multi-apply, find, CSV, quick-prog and reorder helpers).
 
 ## Deployment
 
-`.github/workflows/pages.yml` builds the bundle and deploys `web/` to **GitHub Pages** on every push
-to `main`. Enable it once: **Settings → Pages → Build and deployment → Source: GitHub Actions**.
+The [Pages workflow](../.github/workflows/pages.yml) builds and uploads `web/`, then deploys the
+artifact in a dependent job. It runs on pushes to `main` that change `web/`, `lfeditor/` or the
+workflow file, and supports manual runs. The repository's Pages source is **GitHub Actions**.
 
 ## Limitations
 

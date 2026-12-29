@@ -2,9 +2,9 @@
 
 The web editor is the full LF+ Editor running **entirely in your browser** — nothing to install,
 nothing uploaded. It opens the same `.syx` backups the hardware and the desktop app use, edits them
-**losslessly** (untouched bytes round-trip exactly), and downloads the result. It is a 1:1 clone of
-the desktop build: the same 11 tabs, the same controls, the same tools, and the original LF+
-Editor's hover help on every field.
+**losslessly** (untouched bytes round-trip exactly), and downloads the result. It shares the
+desktop editor's 11 tabs and core editing tools. See the [feature comparison](PARITY.md) for
+differences in device transfers and controls.
 
 > **Your data never leaves your machine.** The editor is a static page; the `.syx` file is decoded
 > and re-encoded locally in your browser. There is no server and no account.
@@ -272,20 +272,25 @@ is ever hidden — and it updates as you edit.
 
 ### 15. Talk to the hardware over USB
 
-> **Requirements:** Chrome or Edge, on `https` or `localhost`. This path is **verified on real
-> hardware** (a browser pull is byte-identical to a desktop-app pull, and writes ACK and read
-> back correctly) — but writes have no undo, so always keep a `.syx` backup before writing.
+> **Requirements:** Chrome or Edge, on `https` or `localhost`. The July 2026 hardware smoke test
+> matched a browser pull to a desktop pull for the seven types exposed at the time and
+> confirmed one preset edit with a separate readback. Keep a `.syx` backup before writing.
 
 1. **Connect** — pick the LF+'s serial port in the browser prompt. The dot turns green and the
    device LCD shows *Editor Mode*.
 2. **From LF+** — reads every USB-exposed record type: Presets, Config, IA-Maps, Sysex, label
    records, and Pages/Songs/Setlists/IA-Switches (all bulk commands, hardware-confirmed
    2026-07-16), with a slower per-record pass as an automatic fallback for any of Song/Setlist/
-   IA-Switch a device doesn't answer over bulk. Non-destructive. With a file already open, the
-   **● unsaved** badge stays on if you had unsaved edits, or comes on if the read changed the file.
+   IA-Switch a device doesn't answer over bulk. Nothing changes until the whole read has finished.
+   It then updates the matching records in the open file and keeps the rest, as on the desktop.
+   Edits to a record the device sends are overwritten, so save them first if you want to keep them.
+   If the read fails, or you edit the file while it runs, the open file is left as it was. The
+   **● unsaved** badge stays on if you had unsaved edits, and comes on if the read changed the file
+   or no file was open.
 3. **To LF+** — writes the current record back, behind an explicit confirmation. The device
-   acknowledges each write. The desktop editor also reads Song / Set-List / IA-Switch writes
-   back and compares them; the web editor currently treats the ACK as success.
+   response is checked for an ACK. The desktop editor also reads Song / Set-List / IA-Switch
+   writes back and compares them. In the browser, read back separately to verify. Both header read
+   buttons use the same pull as the toolbar, and bulk writes are unavailable in the browser.
 4. **Disconnect** (Connect again) leaves Editor Mode cleanly.
 
 Songs, Set-Lists and IA-Slots can transfer over USB via a slower per-record request as a fallback
@@ -309,8 +314,8 @@ in [WEBSERIAL.md](WEBSERIAL.md).
   isn't on `https`/`localhost`.
 - **MIDI Monitor / Pass-Thru** uses Web MIDI independently of the LF+ WebSerial connection; it
   requires browser MIDI permission. **Live Calibrate** on Exp Pedals uses the connected LF+
-  through WebSerial and requires an open `.syx`. These features are implemented; this is not a
-  claim of hardware validation across all browsers and models.
+  through WebSerial and requires an open document containing both Config records. Close the
+  calibration dialog before starting another serial operation.
 - **Desktop-only:** the EEPROM connection wizard and USB MIDI Bridge. Device resets and firmware
   loading remain disabled in both editors; firmware recovery uses the separate
   [beta firmware loader](FIRMWARE_LOADER.md).
