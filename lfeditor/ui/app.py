@@ -725,7 +725,7 @@ class MainWindow(QMainWindow):
                 for i, f in enumerate(self.dump.frames):
                     repl = by_key.get((f.type, f.rec_num))
                     if repl is not None:
-                        self.dump.frames[i] = repl
+                        self.dump.replace_frame(i, repl)
                 note = (f"Overlaid {len(dev.frames)} device records onto the loaded backup "
                         f"(types {sorted(read_types)}).")
             self._rebind_tabs()
@@ -912,7 +912,7 @@ class MainWindow(QMainWindow):
                     continue
                 repl = by_key.get((f.type, f.rec_num))
                 if repl is not None:
-                    self.dump.frames[i] = repl
+                    self.dump.replace_frame(i, repl)
                     n += 1
             self._rebind_tabs()
             self._snapshot_baseline()

@@ -346,7 +346,7 @@ class Session:
         by_key = {(f.type, f.rec_num): i for i, f in enumerate(self.dump.frames)}
         key = (fr.type, fr.rec_num)
         if key in by_key:
-            self.dump.frames[by_key[key]] = fr
+            self.dump.replace_frame(by_key[key], fr)
         else:
             self.dump.frames.append(fr)
         return True
@@ -372,7 +372,7 @@ class Session:
                 key = (frame.type, frame.rec_num)
                 repl = by_key.get(key)
                 if repl is not None:
-                    self.dump.frames[i] = repl
+                    self.dump.replace_frame(i, repl)
                     seen.add(key)
             for frame in incoming:
                 key = (frame.type, frame.rec_num)

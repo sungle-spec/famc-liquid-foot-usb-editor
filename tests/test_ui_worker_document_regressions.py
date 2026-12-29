@@ -101,3 +101,29 @@ def test_worker_callback_failure_restores_controls_and_reports_error(win, monkey
     assert win.tabs.isEnabled()
     assert win.progress_bar.isHidden()
     assert win.act_connect.isEnabled()
+
+
+@pytest.mark.parametrize("path", ["full", "type", "record"])
+def test_device_read_keeps_bytes_between_frames(win, monkeypatch, path):
+    """From LF+ swaps frame objects; bytes preserved from the opened file must survive it."""
+    from lfeditor.codec import Dump
+    raw = win.dump.to_bytes()
+    split = raw.index(0xF7) + 1
+    data = raw[:split] + b"\x01\x02" + raw[split:]
+    win.dump = Dump.from_bytes(data)
+    win._rebind_tabs()
+    win.transport = object()
+    monkeypatch.setattr(QMessageBox, "information", lambda *a, **k: None)
+    queued = []
+    monkeypatch.setattr(win, "_run_device", lambda fn, ok, *a, **k: queued.append(ok))
+    first = win.dump.frames[0]
+    try:
+        if path == "full":
+            win.pull_from_device()
+        else:
+            win.transfer("from" if path == "record" else "all_from", first.type, 0)
+        queued[0](Dump.from_bytes(raw))
+        assert win.dump.frames[0] is not first
+        assert win.dump.to_bytes() == data
+    finally:
+        win.transport = None

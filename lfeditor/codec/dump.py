@@ -64,6 +64,12 @@ class Dump:
         with open(path, "wb") as fh:
             fh.write(self.to_bytes())
 
+    def replace_frame(self, index: int, frame: Frame) -> None:
+        """Swap in a new frame (e.g. a device read), keeping any bytes that followed the old one."""
+        old = self.frames[index]
+        self.frames[index] = frame
+        self._gaps = [(frame if owner is old else owner, gap) for owner, gap in self._gaps]
+
     # --- typed access ---
     def records(self, type_: int) -> list[Record]:
         from ..model import wrap  # lazy: avoids a codec<->model import cycle

@@ -234,3 +234,21 @@ def test_dev_load_overlays_onto_an_open_document():
     assert s._frames(1)[0].values[0] == ord("Z")
     assert len([f for f in s.dump.frames if f.type == 2]) == before_songs
     assert s.dirty is False
+
+
+@pytest.mark.parametrize("path", ["bulk", "per_record"])
+def test_device_read_keeps_bytes_between_frames(path):
+    """An overlay swaps frame objects; bytes preserved from the opened file must survive it."""
+    raw = FACTORY.read_bytes()
+    split = raw.index(0xF7) + 1
+    data = raw[:split] + b"\x01\x02" + raw[split:]
+    s = Session()
+    s.load(data)
+    first = s.dump.frames[0]
+    if path == "bulk":
+        assert (first.type, first.rec_num) == (1, 0)
+        s.dev_load({1: [list(first.values)]})
+    else:
+        assert s.dev_ingest_per_record(first.to_bytes(), first.type, first.rec_num)
+    assert s.dump.frames[0] is not first
+    assert s.save() == data

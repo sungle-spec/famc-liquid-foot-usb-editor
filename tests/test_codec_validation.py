@@ -60,3 +60,11 @@ def test_frame_rejects_bad_header_and_nibble_bytes(raw, offset, value):
     bad[offset] = value
     with pytest.raises(ValueError):
         Frame.parse(bytes(bad))
+
+
+def test_replacing_a_frame_keeps_the_bytes_that_followed_it(raw):
+    split = raw.index(0xF7) + 1
+    data = raw[:split] + b'\x01\x02' + raw[split:]
+    dump = Dump.from_bytes(data)
+    dump.replace_frame(0, Frame.parse(dump.frames[0].to_bytes()))
+    assert dump.to_bytes() == data
