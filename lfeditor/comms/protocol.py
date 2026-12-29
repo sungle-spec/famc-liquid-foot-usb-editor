@@ -275,6 +275,22 @@ def disconnect(transport: Transport, model: int = DEFAULT_MODEL) -> None:
         transport.close()
 
 
+def valid_handshake_reply(reply: bytes, model: int = DEFAULT_MODEL) -> bool:
+    """Recognize the editor handshake among unrelated MIDI traffic."""
+    prefix = bytes([0xF0, 0x05, 0x00, model & 0x7F])
+    return any(frame.startswith(prefix) and len(frame) >= 7 for frame in split_frames(reply))
+
+
+def split_bulk_records(data: bytes, rtype: int, rlen: int) -> list[list[int]]:
+    """Split a bulk response into decoded records, allowing one trailing status byte."""
+    if len(data) % rlen == 1:
+        data = data[:-1]
+    if len(data) % rlen:
+        raise ValueError(f"Malformed bulk reply for type {rtype}: {len(data)} bytes "
+                         f"is not a multiple of record length {rlen}")
+    return [list(data[i:i + rlen]) for i in range(0, len(data), rlen)]
+
+
 def connect(transport: Transport, model: int = DEFAULT_MODEL,
             retries: int = 6) -> bytes:
     """Handshake into Editor Mode, send the session-begin control, return the device reply.
@@ -289,8 +305,7 @@ def connect(transport: Transport, model: int = DEFAULT_MODEL,
         transport.send(handshake_frame(model))
         reply = b"".join(transport.read_raw(idle_timeout=0.4, overall_timeout=1.2))
         # Stale ACKs or unrelated MIDI bytes do not establish an editor session.
-        prefix = bytes([0xF0, 0x05, 0x00, model & 0x7F])
-        if any(frame.startswith(prefix) and len(frame) >= 7 for frame in split_frames(reply)):
+        if valid_handshake_reply(reply, model):
             transport.send(session_frame(model))      # CA — editor-faithful, returns nothing
             transport.read_raw(idle_timeout=0.3, overall_timeout=0.6)
             return reply
@@ -315,13 +330,7 @@ def pull_records(transport: Transport, model: int = DEFAULT_MODEL,
         data = b"".join(transport.read_raw())
         if not data:
             continue
-        if len(data) % rlen == 1:        # drop the trailing status byte
-            data = data[:-1]
-        if len(data) % rlen:
-            raise ValueError(f"Malformed bulk reply for type {rtype}: {len(data)} bytes "
-                             f"is not a multiple of record length {rlen}")
-        n = len(data) // rlen
-        out[rtype] = [list(data[i * rlen:(i + 1) * rlen]) for i in range(n)]
+        out[rtype] = split_bulk_records(data, rtype, rlen)
     return out
 
 
@@ -361,12 +370,12 @@ def _read_record_reply(transport: Transport, type_: int, rec_num: int, model: in
     read_one = getattr(transport, "read_one_frame", None)
     if read_one is None:
         data = b"".join(transport.read_raw(idle_timeout=0.3, overall_timeout=overall_timeout))
-        replies = (_matching_record_reply(raw, type_, rec_num, model) for raw in split_frames(data))
+        replies = (matching_record_reply(raw, type_, rec_num, model) for raw in split_frames(data))
         return next((frame for frame in replies if frame is not None), None)
     deadline = time.monotonic() + overall_timeout
     while (remaining := deadline - time.monotonic()) > 0:
         data = read_one(overall_timeout=remaining)
-        frame = _matching_record_reply(data, type_, rec_num, model)
+        frame = matching_record_reply(data, type_, rec_num, model)
         if frame is not None:
             return frame
         if not data.endswith(b"\xf7"):      # timed out without a complete frame
@@ -425,7 +434,7 @@ def pull_one_record_per_record(transport: Transport, type_: int, rec_num: int,
     return _read_record_reply(transport, type_, rec_num, model)
 
 
-def _matching_record_reply(data: bytes, type_: int, rec_num: int, model: int) -> Frame | None:
+def matching_record_reply(data: bytes, type_: int, rec_num: int, model: int) -> Frame | None:
     """Only associate a reply with the request it actually answers."""
     try:
         frame = Frame.parse(data)

@@ -74,34 +74,35 @@ def test_read_cmd_record_lengths_match_decoded_lengths():
         assert by_type[rtype] == rlen, f"record type {rtype}: codec {by_type[rtype]} != table {rlen}"
 
 
-# ---- the pull path: device stream -> dev_load, sliced exactly as serial.js does ----
+# ---- the pull path: device replies -> a staged read -> the open document ----
 
-def _slice_like_serial_js(data: bytes, rlen: int) -> list[list[int]]:
-    if len(data) % rlen == 1:  # trailing status byte
-        data = data[:-1]
-    n = len(data) // rlen
-    return [list(data[i * rlen:(i + 1) * rlen]) for i in range(n)]
+def _device_read(session, bulk=None, records=()):
+    """Feed replies through a staged read the way serial.js does, then apply it."""
+    pull = session.dev_begin_pull()
+    lengths = {rtype: rlen for rtype, rlen in FOOT_READ_CMDS.values()}
+    for rtype, lists in (bulk or {}).items():
+        stream = b"".join(bytes(values) for values in lists) + b"\x00"   # trailing status byte
+        assert pull.ingest_bulk(rtype, lengths[rtype], stream)
+    for frame in records:
+        assert pull.ingest_record(frame.type, frame.rec_num, frame.to_bytes())
+    return pull.finish()
 
 
 @requires_rjm
-def test_dev_load_round_trips_a_simulated_device_read():
+def test_device_read_round_trips_a_simulated_device():
     src = Dump.from_file(str(RJM))
     records_by_type = {}
-    for _cmd, (rtype, rlen) in FOOT_READ_CMDS.items():
+    for rtype, _rlen in FOOT_READ_CMDS.values():
         frames = [f for f in src.frames if f.type == rtype]
-        if not frames:
-            continue
-        # what the device streams for this get-command: count*rlen bytes + 1 status byte
-        stream = b"".join(bytes(f.values) for f in frames) + b"\x00"
-        records_by_type[rtype] = _slice_like_serial_js(stream, rlen)
+        if frames:
+            records_by_type[rtype] = [list(f.values) for f in frames]
 
     s = Session()
-    counts = s.dev_load(records_by_type)
-    assert not s.dirty  # a fresh device read is the open document, not an unsaved edit
+    counts = _device_read(s, bulk=records_by_type)
 
     for rtype, lists in records_by_type.items():
         got = [list(f.values) for f in s.dump.frames if f.type == rtype]
-        assert got == lists, f"record type {rtype} did not survive dev_load"
+        assert got == lists, f"record type {rtype} did not survive the read"
         assert counts.get(TYPE_NAMES[rtype]) == len(lists)
 
     # and the loaded document re-encodes: Save after a device pull must work
@@ -177,63 +178,38 @@ def test_dev_per_record_command_matches_protocol():
             assert bytes(s.dev_per_record_command(cmd, rec_num)) == per_record_read_command(cmd, rec_num)
 
 
-def test_dev_ingest_per_record_creates_a_document_if_none_open():
-    factory = Dump.from_file(str(FACTORY))
-    song0 = next(f for f in factory.frames if f.type == 2 and f.rec_num == 0)
+def _factory_song0():
+    return next(f for f in Dump.from_file(str(FACTORY)).frames if f.type == 2 and f.rec_num == 0)
+
+
+@pytest.mark.parametrize("path", ["bulk", "per_record"])
+def test_first_device_read_becomes_an_unsaved_document(path):
+    song0 = _factory_song0()
     s = Session()
-    assert s.dump is None
-    ok = s.dev_ingest_per_record(song0.to_bytes())
-    assert ok is True
-    assert s.dump is not None
-    got = next(f for f in s.dump.frames if f.type == 2 and f.rec_num == 0)
-    assert got.values == song0.values
+    if path == "bulk":
+        counts = _device_read(s, bulk={2: [song0.values]})
+    else:
+        counts = _device_read(s, records=[song0])
+    assert counts == {"Song": 1}
+    assert s._frames(2)[0].values == song0.values
+    assert s.dirty is True   # nothing on disk holds this read yet
 
 
-def test_dev_ingest_per_record_merges_into_an_open_document_and_replaces_by_key():
+def test_per_record_read_replaces_by_key_and_appends_new_records():
     s = _loaded_session()
-    factory = Dump.from_file(str(FACTORY))
-    song0 = next(f for f in factory.frames if f.type == 2 and f.rec_num == 0)
-    before = len([f for f in s.dump.frames if f.type == 2])
-    assert s.dev_ingest_per_record(song0.to_bytes()) is True
-    after = [f for f in s.dump.frames if f.type == 2]
-    assert len(after) == before  # factory session already has this Song rec_num — replaced, not duplicated
+    song0 = _factory_song0()
+    before = s.count(2)
+    _device_read(s, records=[song0])
+    assert s.count(2) == before   # the factory file already has this Song: replaced, not duplicated
 
-    # a genuinely new (type, rec_num) key appends instead of replacing: patch the on-wire
-    # rec_num nibbles directly to a slot the factory dump doesn't have (Song's 2-nibble field
-    # sits at bytes 7-8, per TYPE_LAYOUT; the factory dump already fills 0..253, so anything
-    # higher is guaranteed new — this is a synthetic probe of the merge logic, not a real device
-    # record number)
+    # Patch the on-wire rec_num nibbles (bytes 7-8 for Song, per TYPE_LAYOUT) to a slot the
+    # factory file, which fills 0..253, does not have.
     raw = bytearray(song0.to_bytes())
     new_num = 254
     raw[7], raw[8] = (new_num >> 4) & 0xF, new_num & 0xF
-    assert s.dev_ingest_per_record(bytes(raw)) is True
-    assert len([f for f in s.dump.frames if f.type == 2]) == before + 1
-    assert any(f.type == 2 and f.rec_num == new_num for f in s.dump.frames)
-
-
-def test_dev_ingest_per_record_rejects_garbage():
-    s = _loaded_session()
-    assert s.dev_ingest_per_record(b"\xf0\x00\xf7") is False
-
-
-def test_dev_ingest_per_record_rejects_a_reply_for_a_different_record():
-    factory = Dump.from_file(str(FACTORY))
-    song0 = next(f for f in factory.frames if f.type == 2 and f.rec_num == 0)
-    s = _loaded_session()
-    assert s.dev_ingest_per_record(song0.to_bytes(), 2, 1) is False
-    assert s.dev_ingest_per_record(song0.to_bytes(), 2, 0) is True
-
-
-def test_dev_load_overlays_onto_an_open_document():
-    s = _loaded_session()
-    before_songs = len([f for f in s.dump.frames if f.type == 2])
-    preset = s._frames(1)[0]
-    mutated = list(preset.values)
-    mutated[0] = ord("Z")
-    s.dev_load({1: [mutated]})
-    assert s._frames(1)[0].values[0] == ord("Z")
-    assert len([f for f in s.dump.frames if f.type == 2]) == before_songs
-    assert s.dirty is True   # the document no longer matches the opened file
+    _device_read(s, records=Dump.from_bytes(bytes(raw)).frames)
+    assert s.count(2) == before + 1
+    assert any(f.rec_num == new_num for f in s._frames(2))
 
 
 @pytest.mark.parametrize("path", ["bulk", "per_record"])
@@ -248,11 +224,11 @@ def test_device_read_never_hides_unsaved_changes(path, edited, device_differs, e
     if edited:
         s.set(1, 5, 0, s.get(1, 5, 0) ^ 1)   # a record the read does not cover
     if path == "bulk":
-        s.dev_load({2: [values]})
+        _device_read(s, bulk={2: [values]})
     else:
         reply = Dump.from_bytes(song.to_bytes()).frames[0]
         reply.values[:] = values
-        assert s.dev_ingest_per_record(reply.to_bytes(), 2, song.rec_num)
+        _device_read(s, records=[reply])
     assert s.dirty is expected
     assert (s.save() != FACTORY.read_bytes()) is expected
 
@@ -268,8 +244,79 @@ def test_device_read_keeps_bytes_between_frames(path):
     first = s.dump.frames[0]
     if path == "bulk":
         assert (first.type, first.rec_num) == (1, 0)
-        s.dev_load({1: [list(first.values)]})
+        _device_read(s, bulk={1: [first.values]})
     else:
-        assert s.dev_ingest_per_record(first.to_bytes(), first.type, first.rec_num)
+        _device_read(s, records=[first])
     assert s.dump.frames[0] is not first
     assert s.save() == data
+
+
+def test_staged_read_validates_replies_then_overlays_only_what_was_read():
+    s = _loaded_session()
+    original, before = s.dump, s.save()
+    counts = s.counts()
+    song = _factory_song0()
+    s.set(1, 5, 0, s.get(1, 5, 0) ^ 1)   # an unsaved edit to a record the device does not send
+    edit = s.get(1, 5, 0)
+    opened = s.save()
+    pull = s.dev_begin_pull()
+    preset = list(s._frames(1)[0].values)
+    preset[0] ^= 1
+    assert pull.ingest_bulk(1, len(preset), bytes(preset) + b"\x00")
+    assert not pull.ingest_record(2, 1, song.to_bytes())   # answers a different request
+    assert not pull.ingest_record(2, 0, b"\xf0\x09\xf7")   # stale ACK
+    assert not pull.ingest_record(2, 0, b"\xf0\x00\xf7")   # not a record
+    assert pull.ingest_record(2, 0, song.to_bytes())
+    assert s.save() == opened            # nothing reaches the document before finish()
+
+    assert pull.finish() == counts       # every record the device did not send is still there
+    assert s.dump is original
+    assert s.get(1, 0, 0) == preset[0]
+    assert s.get(1, 5, 0) == edit
+    assert s.dirty is True
+    assert s.save() != before
+
+
+def test_incomplete_or_interrupted_read_keeps_open_document():
+    s = _loaded_session()
+    original = s.dump
+    pull = s.dev_begin_pull()
+    _, length = next(pair for pair in FOOT_READ_CMDS.values() if pair[0] == 1)
+    with pytest.raises(ValueError, match="Malformed bulk"):
+        pull.ingest_bulk(1, length, bytes(length + 2))
+    with pytest.raises(ValueError, match="No records"):
+        pull.finish()
+    assert s.dump is original
+
+    assert pull.ingest_bulk(1, length, bytes(length))
+    s.set(1, 0, 0, s.get(1, 0, 0) ^ 1)
+    with pytest.raises(ValueError, match="document changed"):
+        pull.finish()
+    assert s.dump is original
+    assert s.dirty
+
+
+def test_web_handshake_and_calibration_guards():
+    s = Session()
+    assert not s.dev_valid_handshake(b"\xf0\x09\xf7")
+    assert s.dev_valid_handshake(bytes([0xF0, 5, 0, DEFAULT_MODEL, 0, 0, 0xF7]))
+    assert not s.dev_can_calibrate()
+    with pytest.raises(ValueError, match="Config records"):
+        s.dev_write_live_calibration()
+
+    s = _loaded_session()
+    original = s.dev_write_live_calibration()
+    s.dump.frames.reverse()
+    assert s.dev_can_calibrate()
+    assert s.dev_write_live_calibration() == original
+
+
+def test_string_and_extension_edits_stay_within_frame():
+    s = _loaded_session()
+    data = s.save()
+    length = len(s._values(1, 0))
+    s.set_str(1, 0, length - 1, 2, "ab")
+    s.set_str(1, 0, -1, 2, "ab")
+    assert not s.set_ext_label(1, 0, 9, 100, "abc")
+    assert s.save() == data
+    assert not s.dirty

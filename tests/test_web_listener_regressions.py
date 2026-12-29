@@ -89,20 +89,28 @@ assert.equal(inp.value, 16);
     subprocess.run([node, "-e", script, str(renderer)], check=True, capture_output=True, text=True)
 
 
-def test_web_handshake_rejects_a_stale_ack():
-    node = shutil.which("node")
-    if not node:
-        pytest.skip("Node is required for renderer runtime regression")
-    serial = pathlib.Path(__file__).resolve().parents[1] / "web" / "serial.js"
-    script = r'''
-const fs = require('fs'), vm = require('vm'), assert = require('assert');
-global.navigator = {};
-global.App = {};
-vm.runInThisContext(fs.readFileSync(process.argv[1], 'utf8'));
-assert.equal(hasEditorHandshake(Uint8Array.from([0xF0, 0x09, 0xF7])), false);
-assert.equal(hasEditorHandshake(Uint8Array.from([0xF0, 0x05, 0x00, 0x7C, 0x00, 0x00, 0xF7])), true);
-'''
-    subprocess.run([node, "-e", script, str(serial)], check=True, capture_output=True, text=True)
+def test_web_connect_rejects_a_stale_ack():
+    """Python validates the handshake (dev_valid_handshake); a port that only ACKs is closed."""
+    _run_serial_js(r'''
+const py = (a) => ({ toJs: () => a, destroy() {} });
+global.setTimeout = (fn) => setImmediate(fn);          // skip the retry waits
+let answer, closed = 0;
+Link.prototype.open = async () => {}; Link.prototype.write = async () => {};
+Link.prototype.close = async () => { closed++; };
+Link.prototype.drain = async () => answer;
+navigator.serial = { requestPort: async () => ({}) };
+global.onDeviceConnected = () => {};
+App.session = {
+  dev_handshake: () => py(Uint8Array.of(1)), dev_session: () => py(Uint8Array.of(2)),
+  dev_valid_handshake: (raw) => raw[1] === 0x05,
+};
+answer = ACK;
+assert.equal(await Dev.connect(), false);
+assert.equal(Dev.link, null); assert.equal(closed, 1);
+answer = Uint8Array.from([0xF0, 0x05, 0x00, 0x7C, 0x00, 0x00, 0xF7]);
+assert.equal(await Dev.connect(), true);
+assert.ok(Dev.link); assert.equal(closed, 1);
+''')
 
 
 def _run_serial_js(body):
@@ -113,7 +121,7 @@ def _run_serial_js(body):
     script = r'''
 const fs = require('fs'), vm = require('vm'), assert = require('assert');
 Object.defineProperty(globalThis, 'navigator', { value: {}, configurable: true });
-global.App = {}; global.deviceMsg = () => {}; global.onDeviceRead = () => {};
+global.App = {}; global.deviceMsg = () => {}; global.onDocumentLoaded = () => {};
 vm.runInThisContext(fs.readFileSync(process.argv[1] + '/serial.js', 'utf8')
   + ';globalThis.Link = WebSerialLink; globalThis.Dev = Device;');
 const reply = (n) => Uint8Array.from([0xF0, 0x22, n, 0xF7]);
@@ -144,14 +152,17 @@ link.write = async (bytes) => {
 const py = (a) => ({ toJs: () => a, destroy() {} });
 App.session = {
   dev_read_cmds: () => py([[5, 1, 168]]), dev_read_command: () => py(Uint8Array.from([0])),
-  dev_load: () => py(null), dev_per_record_cmds: () => py([[0x0B, 2, 10]]),
+  dev_per_record_cmds: () => py([[0x0B, 2, 10]]),
   dev_per_record_command: (cmd, n) => py(Uint8Array.from([1, n])),
-  dev_ingest_per_record(frame, rtype, n) {
-    if (frame[1] !== 0x22 || frame[2] !== n) return false;
-    received.push(n); return true;
-  },
+  dev_begin_pull: () => ({
+    ingest_bulk: () => false,
+    ingest_record(type, n, frame) {
+      if (frame[1] !== 0x22 || frame[2] !== n) return false;
+      received.push(n); return true;
+    },
+    finish: () => py({}), destroy() {},
+  }),
 };
-App.pyodide = { toPy: () => py(null), runPython: () => py({}) };
 Dev.link = link;
 await Dev.pull();
 assert.deepEqual(received, [0, 1, 2, 4, 5, 6, 7, 8, 9]);
@@ -175,30 +186,60 @@ assert.equal(link.chunks, buffer);                            // livecal.js hold
 ''')
 
 
-@pytest.mark.parametrize("loaded, badge, session, expected", [
-    (False, False, True, False), (True, False, False, False),
-    (True, True, False, True), (True, False, True, True)])
-def test_web_unsaved_badge_after_a_device_read(loaded, badge, session, expected):
-    node = shutil.which("node")
-    if not node:
-        pytest.skip("Node is required for renderer runtime regression")
+def test_web_lost_connection_aborts_a_per_record_read():
+    """Unplugging mid-read must not apply the records that happened to arrive first."""
+    _run_serial_js(r'''
+const py = (a) => ({ toJs: () => a, destroy() {} });
+const link = new Link({}), messages = [];
+let finished = false, destroyed = false, loaded = false;
+global.deviceMsg = (m) => messages.push(m);
+global.onDocumentLoaded = () => { loaded = true; };
+link.drain = async () => new Uint8Array(0);
+link.write = async (bytes) => {
+  if (bytes[0] !== 1) return;
+  if (bytes[1] === 0) link.chunks.push(reply(0));
+  else link._readError = new Error("The device has been lost.");
+};
+App.session = {
+  dev_read_cmds: () => py([[5, 1, 168]]), dev_read_command: () => py(Uint8Array.from([0])),
+  dev_per_record_cmds: () => py([[0x0B, 2, 3]]),
+  dev_per_record_command: (cmd, n) => py(Uint8Array.from([1, n])),
+  dev_begin_pull: () => ({
+    ingest_bulk: () => false, ingest_record: () => true,
+    finish: () => { finished = true; return py({}); }, destroy() { destroyed = true; },
+  }),
+};
+Dev.link = link;
+assert.equal(await Dev.pull(), false);
+assert.equal(finished, false); assert.equal(loaded, false); assert.equal(destroyed, true);
+assert.equal(messages.at(-1), "The device has been lost.");
+assert.equal(Dev.busy, false);
+''')
+
+
+@pytest.mark.parametrize("badge, session, expected", [
+    (False, False, False), (True, False, True), (False, True, True), (True, True, True)])
+def test_web_unsaved_badge_after_a_device_read(badge, session, expected):
+    """A read hands app.js the combined unsaved state, and both copies of the flag follow it."""
     source = (pathlib.Path(__file__).resolve().parents[1] / "web" / "app.js").read_text(encoding="utf-8")
-    start = source.index("function onDeviceRead")
+    start = source.index("function onDocumentLoaded")
     body = source[start:source.index("\n}", start) + 2]
     js = lambda b: "true" if b else "false"  # noqa: E731
-    script = f'''
-const assert = require('assert');
+    _run_serial_js(f'''
 global.document = {{ getElementById: () => ({{}}) }};
-for (const f of ['buildTabStrip', 'selectTab', 'refreshToolbarState', 'setStatus']) global[f] = () => {{}};
-global.App = {{ loaded: {js(loaded)}, dirty: {js(badge)}, session: {{ dirty: {js(session)} }},
-  schema: {{ tab_order: ['x'] }}, markDirty(d) {{ this.dirty = d; }} }};
+for (const f of ["buildTabStrip", "selectTab", "refreshToolbarState", "setStatus"]) global[f] = () => {{}};
+const py = (a) => ({{ toJs: () => a, destroy() {{}} }});
+Object.assign(App, {{ loaded: true, dirty: {js(badge)}, schema: {{ tab_order: ["x"] }},
+  markDirty(d) {{ this.dirty = d; }},
+  session: {{ dirty: {js(session)}, dev_read_cmds: () => py([]), dev_per_record_cmds: () => py([]),
+    dev_begin_pull: () => ({{ finish: () => py({{}}), destroy() {{}} }}) }} }});
 {body}
-onDeviceRead('read', {{}});
+global.onDocumentLoaded = onDocumentLoaded;
+Dev.link = new Link({{}});
+await Dev.pull();
 assert.equal(App.dirty, {js(expected)});
 assert.equal(App.session.dirty, {js(expected)});
-assert.equal(App.loaded, true);
-'''
-    subprocess.run([node, "-e", script], check=True, capture_output=True, text=True)
+''')
 
 
 def test_pages_map_fallback_and_page_nicknames_relabel_the_board_and_pickers():

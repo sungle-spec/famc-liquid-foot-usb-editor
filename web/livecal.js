@@ -40,23 +40,36 @@ function parseLivePositions(buf) {
   return [frames, leftover];
 }
 
-function _hasAck(bytes) {
-  for (let i = 0; i + 2 < bytes.length + 1; i++) {
-    if (bytes[i] === 0xF0 && bytes[i + 1] === 0x09 && bytes[i + 2] === 0xF7) return true;
-  }
-  return false;
-}
-
 const LiveCal = {
   timer: null,
   leftover: new Uint8Array(0),
   bars: [],   // { lo, hi, barEl, readoutEl }
 
-  async open() {
-    if (!Device.link) { toast("Connect to the Liquid Foot+ first."); return; }
-    if (!App.loaded) { toast("Open a .syx first so the calibration can be saved into it."); return; }
-    this._buildModal();
-    await this._start();
+  open() {
+    return Device.run(async () => {
+      if (!Device.link) { toast("Connect to the Liquid Foot+ first."); return; }
+      if (!App.loaded || !App.session.dev_can_calibrate()) {
+        toast("Open or read a .syx containing both Config records first.");
+        return;
+      }
+      Device.live = true;
+      try {
+        await this._start();
+        this._buildModal();
+      } catch (e) {
+        await this._endStream();
+        Device.live = false;
+        throw e;
+      }
+    });
+  },
+
+  close(dismiss) {
+    return Device.run(async () => {
+      await this._endStream();
+      Device.live = false;
+      dismiss();
+    }, { live: true });
   },
 
   _buildModal() {
@@ -86,11 +99,11 @@ const LiveCal = {
     }
     body.appendChild(grid);
 
-    this._modalClose = openModal("Live Pedal Calibration", body, [
+    openModal("Live Pedal Calibration", body, [
       { label: "Reset sweep", fn: () => { for (const b of this.bars) { b.lo = b.hi = null; } } },
-      { label: "Save Calibration", primary: true, fn: () => this._save() },
-      { label: "Close", fn: async (c) => { await this._endStream(); c(); } },
-    ]);
+      { label: "Save Calibration", primary: true, fn: () => Device.run(() => this._save(), { live: true }) },
+      { label: "Close", fn: close => this.close(close) },
+    ], close => this.close(close));
   },
 
   async _start() {
@@ -153,7 +166,7 @@ const LiveCal = {
     const frame = u8(App.session.dev_write_live_calibration());
     await Device.link.write(frame);
     const ack = await Device.link.drain(600, 3000);
-    deviceMsg(_hasAck(ack) ? "Calibration written to the device." : "No ACK — write may not have landed.");
+    deviceMsg(hasDeviceAck(ack) ? "Calibration written to the device." : "No ACK — write may not have landed.");
     await this._start();   // the write interrupts but doesn't stop the device's stream
   },
 };
