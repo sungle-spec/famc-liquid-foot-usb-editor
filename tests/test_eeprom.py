@@ -13,6 +13,22 @@ def test_detect_state_returns_known_state():
     assert isinstance(st.message, str) and st.message
 
 
+def test_custom_pid_wins_over_an_unrelated_serial_port(monkeypatch):
+    class FakeDev:
+        def __init__(self, pid):
+            self.idProduct = pid
+
+    monkeypatch.setattr(ee, "find_serial_ports", lambda: [type("P", (), {"name": "/dev/ttyUSB0"})()],
+                        raising=False)
+    monkeypatch.setattr("lfeditor.comms.ports.find_serial_ports",
+                        lambda: [type("P", (), {"name": "/dev/ttyUSB0"})()])
+    monkeypatch.setattr(ee, "_ftdi_usb_devices",
+                        lambda: [FakeDev(ee.FAMC_CUSTOM_PID), FakeDev(0x6001)])
+    st = ee.detect_state()
+    assert st.state == ee.NEEDS_ENABLE
+    assert st.pid == ee.FAMC_CUSTOM_PID
+
+
 def test_constants():
     assert ee.FAMC_CUSTOM_PID == 0x87C0
     assert ee.SERIAL_PID == 0x6015

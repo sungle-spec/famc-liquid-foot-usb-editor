@@ -128,9 +128,9 @@ ACKs each write with `F0 09 F7`). The full read pulled all 384 presets + ext/son
 iamap records and they decode **byte-exact** against the on-disk backup (only live runtime counters
 differ); writes are proven (preset write→read→restore, end-to-end through `send_record`). Writes
 **stay disabled unless `allow_write=True` is passed explicitly**, and the UI confirms before each
-one. See [docs/LF_USB_DIRECT.md](docs/LF_USB_DIRECT.md). Raw Song/Setlist/Page/IASwitch records
-aren't exposed over this USB path (edit them offline); MIDI transport is built but the device
-presents as USB-serial here.
+one. See [docs/LF_USB_DIRECT.md](docs/LF_USB_DIRECT.md). Song, Set-List, Page and IA-Switch
+records transfer over the same USB path (bulk commands, with a per-record fallback). MIDI
+transport is built but the device presents as USB-serial here.
 
 The same USB-serial connection also has a distinct **live bidirectional MIDI mode**. The bridge
 validates the normal `C9` identification reply, sends `CA` then `CF`, and pumps both directions

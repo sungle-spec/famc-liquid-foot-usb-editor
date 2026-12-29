@@ -704,11 +704,11 @@ class MainWindow(QMainWindow):
         read_types = self._read_types()
 
         def work(emit):
-            # Bulk types (now including Page/Song/Setlist — see FOOT_READ_CMDS) come back in
+            # Bulk types (including Page/Song/Setlist/IASwitch — see FOOT_READ_CMDS) come back in
             # one shot with no per-record progress needed. The per-record fallback only runs for
-            # whichever types the bulk phase didn't answer (normally just IASwitch, which has no
-            # bulk command at all) — see pull_dump()'s docstring — so progress is reported per
-            # type as it actually happens, not against a fixed 562-request estimate.
+            # whichever of Song/Setlist/IASwitch the bulk phase didn't answer — see pull_dump()'s
+            # docstring — so progress is reported per type as it actually happens, not against a
+            # fixed 562-request estimate.
             def on_progress(cmd, rec_num, count):
                 rtype, _count = FOOT_PER_RECORD_CMDS[cmd]
                 tname = TYPE_NAMES.get(rtype, f"type{rtype}")

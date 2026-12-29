@@ -20,7 +20,7 @@ import csv
 import io
 from copy import copy
 
-from .model.preset import IA_ONSTATE_OFF
+from .model.preset import NUM_IA_SLOTS
 from .model.song import SLOT_OFF as SONG_PRESET_OFF, NUM_SLOTS as SONG_NUM_PRESETS, SLOT_UNUSED
 from .model.setlist import SONG_SLOT_OFF, NUM_SONG_SLOTS
 
@@ -32,13 +32,14 @@ def _fixed(values, off, length) -> str:
     return "".join(chr(c) if 32 <= c < 127 else " " for c in values[off:off + length])
 
 
-def _ia_glyph(rec, slot0: int) -> str:
+def _ia_glyph(rec, slot: int) -> str:
+    # slot is 1-based (Slot#1..Slot#60), matching Preset.ia_on / the original export headers.
     # our model stores on/off; the original also writes B (bypass) / X (block) which we don't model
-    return "O" if rec.ia_on(slot0) else "-"
+    return "O" if rec.ia_on(slot) else "-"
 
 
-def _set_ia_glyph(rec, slot0: int, glyph: str) -> None:
-    rec.set_ia_on(slot0, glyph.strip().upper() == "O")
+def _set_ia_glyph(rec, slot: int, glyph: str) -> None:
+    rec.set_ia_on(slot, glyph.strip().upper() == "O")
 
 
 # --- per-kind header / row / apply ----------------------------------------------------------
@@ -48,13 +49,13 @@ def _preset_header():
 
 def _preset_row(rec):
     return ([str(rec.number), _fixed(rec.values, 0, NAME_LEN), _fixed(rec.values, NICK_OFF, NICK_LEN)]
-            + [_ia_glyph(rec, i) for i in range(60)])
+            + [_ia_glyph(rec, i) for i in range(1, NUM_IA_SLOTS + 1)])
 
 
 def _preset_apply(rec, row):
     rec.name = row[1].rstrip()
     rec.nick = row[2].rstrip()
-    for i, g in enumerate(row[3:63]):
+    for i, g in enumerate(row[3:3 + NUM_IA_SLOTS], start=1):
         _set_ia_glyph(rec, i, g)
 
 

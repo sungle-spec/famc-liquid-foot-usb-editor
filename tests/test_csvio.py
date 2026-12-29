@@ -89,7 +89,7 @@ def test_import_is_surgical(rjm):
     assert applied == 384 and warnings == []
 
     p2 = rjm.records(1)[1]
-    assert p2.name == "CSV EDIT" and p2.ia_on(2) is True
+    assert p2.name == "CSV EDIT" and p2.ia_on(3) is True
     # exactly one frame differs from the on-disk original
     changed = sum(1 for a, b in zip(rjm.frames, before.frames) if a.to_bytes() != b.to_bytes())
     assert changed == 1
@@ -150,3 +150,27 @@ def test_report_resolves_names(rjm):
     text = csvio.report_text(rjm, "songs")
     assert "Num,Name" in text.splitlines()[0]
     assert len(text.splitlines()) == 255   # header + 254 songs
+
+
+def test_preset_csv_slot_columns_are_one_based():
+    """Slot#1 in the original CSV is IA slot 1, not a 0-based index into ia_on()."""
+    d = Dump.from_file(FACTORY12)
+    p = d.records(1)[0]
+    nick_before = p.nick
+    p.set_ia_on(1, True)
+    p.set_ia_on(2, True)
+    rows = list(csv.reader(io.StringIO(csvio.export_text(d, "presets"))))
+    assert rows[1][3] == "O" and rows[1][4] == "O" and rows[1][5] == "-"
+    report = csvio.report_text(d, "presets").splitlines()[1]
+    assert report.endswith(",1 2")
+
+    d2 = Dump.from_file(FACTORY12)
+    rows = list(csv.reader(io.StringIO(csvio.export_text(d2, "presets"))))
+    rows[1][3] = "O"  # Slot#1
+    buf = io.StringIO()
+    csv.writer(buf, quoting=csv.QUOTE_ALL, lineterminator="\n").writerows(rows)
+    applied, warnings = csvio.import_text(d2, "presets", buf.getvalue())
+    p2 = d2.records(1)[0]
+    assert applied == len(d2.records(1)) and warnings == []
+    assert p2.ia_on(1) is True
+    assert p2.nick == nick_before

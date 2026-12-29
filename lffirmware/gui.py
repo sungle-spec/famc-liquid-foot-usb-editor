@@ -41,6 +41,7 @@ class LoaderWindow(QWidget):
         self.setWindowTitle(f"LF+ Firmware Loader {__version__} (beta)")
         self.rep = None
         self._busy = False
+        self._preflight_ok = True
         root = QVBoxLayout(self)
 
         warn = QLabel("⚠  Firmware flashing can permanently damage your device. "
@@ -81,7 +82,7 @@ class LoaderWindow(QWidget):
         row2 = QHBoxLayout()
         row2.addWidget(QLabel("Model:"))
         self.model = QComboBox(); self.model.addItem(""); self.model.addItems(MODELS)
-        self.model.currentTextChanged.connect(self.rearm)
+        self.model.currentTextChanged.connect(self._model_changed)
         row2.addWidget(self.model)
         row2.addSpacing(16)
         row2.addWidget(QLabel("MIDI out:"))
@@ -153,22 +154,35 @@ class LoaderWindow(QWidget):
         if not path:
             return
         self.rep = validate_image(path)
-        text = describe(self.rep)
-        try:
-            from .inspect import device_preflight
-            checks = device_preflight(open(path, "rb").read(),
-                                      self.model.currentText() or None)
-            failed = [c for c in checks if c.ok is False]
-            text += ("\nunit checks: every check this computer can make passes"
-                     if not failed else
-                     f"\nunit checks: {len(failed)} FAILED — the unit would refuse it; see Inspect…")
-        except Exception:  # noqa: BLE001 — inspection is advisory; validation already gates the flash
-            pass
-        self.report.setPlainText(text)
+        self.report.setPlainText(describe(self.rep))
         self.inspect_btn.setEnabled(True)
         self.override.setVisible(self.rep.is_plausible and not self.rep.is_known_good)
         self.override.setChecked(False)
+        self._refresh_preflight()
         self.rearm()
+
+    def _model_changed(self, *_):
+        self._refresh_preflight()
+        self.rearm()
+
+    def _refresh_preflight(self):
+        """Re-run the unit's own acceptance checks. Failed checks keep FLASH disarmed."""
+        self._preflight_ok = True
+        if self.rep is None:
+            return
+        text = describe(self.rep)
+        try:
+            from .inspect import device_preflight
+            checks = device_preflight(open(self.rep.path, "rb").read(),
+                                      self.model.currentText() or None)
+            failed = [c for c in checks if c.ok is False]
+            self._preflight_ok = not failed
+            text += ("\nunit checks: every check this computer can make passes"
+                     if not failed else
+                     f"\nunit checks: {len(failed)} FAILED — the unit would refuse it; see Inspect…")
+        except Exception:  # noqa: BLE001 — inspection itself failing should not hide a valid image
+            self._preflight_ok = True
+        self.report.setPlainText(text)
 
     def show_inspection(self):
         if self.rep is None:
@@ -199,6 +213,7 @@ class LoaderWindow(QWidget):
               and bool(self.port.currentText())
               and all(c.isChecked() for c in self.checks)
               and self.confirm.text().strip() == self.model.currentText()
+              and self._preflight_ok
               and not self._busy)
         if r is not None and self.model.currentText() in MODELS \
                 and not r.model_for(self.model.currentText()):

@@ -91,6 +91,11 @@ const MidiMonitor = {
       this.passthru = passChk.checked;
       this.output = this.passthru
         ? [...this.access.outputs.values()].find((p) => p.id === outSel.value) : null;
+      if (this.output && this.output.name && this.output.name === input.name) {
+        toast("Choose distinct input and output ports for pass-thru to prevent a MIDI feedback loop.");
+        this.input = this.output = null;
+        return;
+      }
       this.t0 = performance.now();
       this.input.onmidimessage = onMessage;
       startBtn.textContent = "Stop";

@@ -3,8 +3,8 @@ Transport abstraction: send/receive raw FAMC sysex bytes over either MIDI or USB
 
 Both transports speak the *same* sysex (see docs/LF_PROTOCOL.md); only the carrier differs.
 Nothing here writes to a device on its own — the protocol layer drives it, and writes are
-gated by an explicit opt-in (see protocol.py). Hardware specifics that are unconfirmed
-(serial baud/handshake) are flagged; the MIDI path is the JAR-proven one.
+gated by an explicit opt-in (see protocol.py). USB-serial at 230400 baud is the
+hardware-confirmed editor path; MIDI remains available for DIN / firmware-loader use.
 """
 from __future__ import annotations
 

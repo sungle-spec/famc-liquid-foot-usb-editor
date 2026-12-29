@@ -2,6 +2,8 @@
 
 Reviewed 13–14 November 2026 against source baseline `e257654` (v0.0.18).
 Work is on `codex/full-audit-refactor`; the released v0.0.18 binaries do not contain these fixes.
+Later editor releases (through v0.0.22) include this audit's merged fixes. This page is the
+historical record of that November pass.
 
 ## Scope and method
 
@@ -104,4 +106,4 @@ Remote CI at audit code/documentation commit `1eb6497`: **282 passed, 170 skippe
 Windows, macOS and Linux** ([run 43538478147](https://github.com/sungle-spec/famc-liquid-foot-usb-editor/actions/runs/43538478147)).
 Final follow-up changes only document these results, pin release instructions to a tested SHA and
 correct two remaining documentation descriptions. No release was cut as part of this audit; the
-current public desktop release remains v0.0.18.
+public desktop release at that time was v0.0.18.

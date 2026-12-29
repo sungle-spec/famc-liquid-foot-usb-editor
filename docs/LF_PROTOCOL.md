@@ -9,7 +9,7 @@ into frames and **re-encodes them byte-for-byte** (round-trip: OK, 0 bad frames)
 > **Transport.** The device's native link is **MIDI sysex** (DIN or USB-MIDI) — the 2013 Java
 > editor used `javax.sound.midi` exclusively. The 2020 Xojo editor adds a **USB-serial** path
 > (FTDI VCP, `usbserial`) that carries the *same* sysex bytes after a serial handshake — this is
-> the path the sibling Router project cracked and that `lfeditor/comms/` will reuse. Either way,
+> the path the sibling Router project cracked and that `lfeditor/comms/` uses. Either way,
 > the payload below is identical.
 
 ## Frame format (v6.31 / 2020 firmware)
@@ -24,7 +24,7 @@ F0 00 00 <ID> 00 <TYPE> <SUB> <NUM…> <LEN…> <nibble-encoded data> F7
 |---|---|---|
 | `F0` | 0 | sysex start |
 | `00 00` | 1–2 | lead-in (FAMC uses `00 00 <ID>` as its manufacturer/device id prefix) |
-| `<ID>` | 3 | device sysex id (dumps use `7C`; editor default `7F`/127). Not validated on read. |
+| `<ID>` | 3 | device sysex id (dumps use `7C`; editor default `7F`/127). The codec requires a 7-bit value (`<= 0x7F`) but does not require the ID to be `7C`. |
 | `00` | 4 | always 0 |
 | `<TYPE>` | 5 | **record type** (see table) — the discriminator |
 | `<SUB>` | 6 | `1` = data record, `2` = command/request message |

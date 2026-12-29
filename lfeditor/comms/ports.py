@@ -1,11 +1,11 @@
 """
 Port discovery for the two ways to reach a Liquid Foot+:
 
-* **MIDI** — the device's native transport (DIN or USB-MIDI). The 2013 editor used this
-  exclusively; it needs no handshake. This is the primary path.
 * **USB-serial** — the FTDI VCP path the 2020 Xojo editor added (same chip family as the
-  Liquid Router). Appears as `/dev/cu.usbserial-*` (macOS), `/dev/ttyUSB*` (Linux) or an
-  FTDI COM port (Windows).
+  Liquid Router). This is the hardware-confirmed editor path. Appears as
+  `/dev/cu.usbserial-*` (macOS), `/dev/ttyUSB*` (Linux) or an FTDI COM port (Windows).
+* **MIDI** — the device's native DIN / USB-MIDI transport, used by the 2013 editor and by
+  the standalone firmware loader.
 
 All heavy deps (pyserial, mido) are imported lazily so the editor runs without them.
 """

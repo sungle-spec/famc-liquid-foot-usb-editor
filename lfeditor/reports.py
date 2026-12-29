@@ -31,7 +31,7 @@ def report_text(dump, kind: str) -> str:
         w.writerow(["Num", "Name", "Nickname", "IA-Map", "Default Page", "Commands", "ON slots"])
         for r in dump.records(1):
             ncmds = sum(1 for i in range(16) if r.values[CMDS_OFF + i * 4] != 0)
-            on = [str(s + 1) for s in range(60) if r.ia_on(s)]
+            on = [str(s) for s in range(1, 61) if r.ia_on(s)]
             w.writerow([r.number, r.name, r.nick, r.values[IA_SLOT_MAP_OFF],
                         r.values[DEFAULT_PAGE_OFF], ncmds, " ".join(on)])
     elif kind == "songs":
@@ -73,7 +73,10 @@ def _commands_text(values, start: int, count: int) -> tuple[int, str]:
     from .model.preset import decode_command
     items = []
     for i in range(count):
-        f, b1, b2, b3 = values[start + i * 4:start + i * 4 + 4]
+        chunk = values[start + i * 4:start + i * 4 + 4]
+        if len(chunk) < 4:
+            break
+        f, b1, b2, b3 = chunk
         if f:
             items.append(f"{i + 1}. {decode_command(f, b1, b2, b3)}")
     return len(items), " | ".join(items)

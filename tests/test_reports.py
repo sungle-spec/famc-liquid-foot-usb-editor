@@ -100,6 +100,15 @@ def test_reports_resolve_references_by_record_number_in_sparse_files():
     assert maps[1][4] == f'5: {ia.name.strip()}'
 
 
+def test_preset_report_lists_one_based_on_slots():
+    d = _factory()
+    p = d.records(1)[0]
+    p.set_ia_on(1, True)
+    p.set_ia_on(60, True)
+    row = _rows(csvio.report_text(d, "presets"))[1]
+    assert row[-1] == "1 60"
+
+
 def test_reports_do_not_modify_the_document():
     d = _factory()
     before = d.to_bytes()

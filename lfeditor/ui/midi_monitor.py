@@ -152,10 +152,16 @@ class MidiMonitorDialog(QDialog):
         if mido is None:
             return
         name = self.in_combo.currentText()
+        out_name = self.out_combo.currentText() if self.passthru.isChecked() and self.out_combo.isEnabled() else ""
+        if out_name and out_name == name:
+            QMessageBox.warning(self, "MIDI",
+                                "Choose distinct input and output ports for pass-thru "
+                                "to prevent a MIDI feedback loop.")
+            return
         try:
             self._in_port = mido.open_input(name)
-            if self.passthru.isChecked() and self.out_combo.isEnabled():
-                self._out_port = mido.open_output(self.out_combo.currentText())
+            if out_name:
+                self._out_port = mido.open_output(out_name)
         except Exception as exc:  # noqa: BLE001
             QMessageBox.critical(self, "MIDI", f"Could not open port:\n{exc}")
             self.stop()

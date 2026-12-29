@@ -283,7 +283,8 @@ is ever hidden — and it updates as you edit.
    2026-07-16), with a slower per-record pass as an automatic fallback for any of Song/Setlist/
    IA-Switch a device doesn't answer over bulk. Non-destructive.
 3. **To LF+** — writes the current record back, behind an explicit confirmation. The device
-   acknowledges each write; per-record types are additionally read back and compared.
+   acknowledges each write. The desktop editor also reads Song / Set-List / IA-Switch writes
+   back and compares them; the web editor currently treats the ACK as success.
 4. **Disconnect** (Connect again) leaves Editor Mode cleanly.
 
 Songs, Set-Lists and IA-Slots can transfer over USB via a slower per-record request as a fallback

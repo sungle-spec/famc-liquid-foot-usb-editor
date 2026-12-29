@@ -15,7 +15,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const u8 = (pyBytes) => { const a = pyBytes.toJs(); pyBytes.destroy && pyBytes.destroy(); return a instanceof Uint8Array ? a : new Uint8Array(a); };
 
 class WebSerialLink {
-  constructor(port) { this.port = port; this.reader = null; this.chunks = []; this._run = false; }
+  constructor(port) { this.port = port; this.reader = null; this.chunks = []; this._run = false; this._pending = new Uint8Array(0); }
   async open(baud) {
     await this.port.open({ baudRate: baud });
     try { await this.port.setSignals({ dataTerminalReady: true, requestToSend: true }); } catch (_e) { /* not all backends support signals */ }
@@ -38,41 +38,54 @@ class WebSerialLink {
     try { await w.write(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)); }
     finally { w.releaseLock(); }
   }
+  _takePending() {
+    const pending = this._pending;
+    this._pending = new Uint8Array(0);
+    return pending;
+  }
+  _concat(parts) {
+    const total = parts.reduce((n, c) => n + c.length, 0);
+    const res = new Uint8Array(total); let o = 0;
+    for (const c of parts) { res.set(c, o); o += c.length; }
+    return res;
+  }
   // collect bytes until `idleMs` passes with none arriving (or `overallMs` total)
   async drain(idleMs, overallMs) {
     const start = Date.now(); let last = Date.now(); const out = [];
+    const pending = this._takePending();
+    if (pending.length) { out.push(pending); last = Date.now(); }
     while (Date.now() - start < overallMs) {
       if (this.chunks.length) { while (this.chunks.length) out.push(this.chunks.shift()); last = Date.now(); }
       else if (out.length && Date.now() - last > idleMs) break;
       await sleep(10);
     }
-    const total = out.reduce((n, c) => n + c.length, 0);
-    const res = new Uint8Array(total); let o = 0;
-    for (const c of out) { res.set(c, o); o += c.length; }
-    return res;
+    return this._concat(out);
   }
   // Read until exactly one complete F0..F7 frame has arrived, returning IMMEDIATELY — no idle
   // wait. Mirrors lfeditor/comms/transport.py::SerialTransport.read_one_frame: for a reply
   // that's always exactly one bounded frame (the per-record read path), `drain`'s idle wait
   // pays a fixed cost on *every* request just to reconfirm silence the frame's own F7
-  // terminator already implied. Found 2026-07-16 chasing a "hangs on reading device" report
-  // that turned out to be this slowness (desktop had the same tax; fixed there too).
+  // terminator already implied. Bytes after the frame stay in `_pending` for the next read.
   async drainOneFrame(overallMs) {
-    const start = Date.now(); const out = [];
-    let total = 0;
+    const start = Date.now();
+    let buf = this._takePending();
     while (Date.now() - start < overallMs) {
       if (this.chunks.length) {
-        while (this.chunks.length) { const c = this.chunks.shift(); out.push(c); total += c.length; }
-        const buf = new Uint8Array(total); let o = 0;
-        for (const c of out) { buf.set(c, o); o += c.length; }
+        const parts = [buf];
+        while (this.chunks.length) parts.push(this.chunks.shift());
+        buf = this._concat(parts);
         const s = buf.indexOf(0xF0);
         if (s !== -1) {
           const e = buf.indexOf(0xF7, s + 1);
-          if (e !== -1) return buf.slice(s, e + 1);
+          if (e !== -1) {
+            this._pending = buf.slice(e + 1);
+            return buf.slice(s, e + 1);
+          }
         }
       }
       await sleep(10);
     }
+    this._pending = buf;
     return new Uint8Array(0);
   }
   async close() {
@@ -80,6 +93,18 @@ class WebSerialLink {
     try { this.reader && await this.reader.cancel(); } catch (_e) {}
     try { await this.port.close(); } catch (_e) {}
   }
+}
+
+function hasEditorHandshake(reply) {
+  // Desktop connect() requires F0 05 00 7C … — a stale ACK (F0 09 F7) is not a session.
+  if (!reply || reply.length < 7) return false;
+  for (let i = 0; i + 6 < reply.length; i++) {
+    if (reply[i] === 0xF0 && reply[i + 1] === 0x05 && reply[i + 2] === 0x00 && reply[i + 3] === 0x7C) {
+      const end = reply.indexOf(0xF7, i + 1);
+      if (end !== -1 && end - i + 1 >= 7) return true;
+    }
+  }
+  return false;
 }
 
 const Device = {
@@ -98,10 +123,10 @@ const Device = {
     for (let i = 0; i < 6; i++) {
       await this.link.write(hs);
       reply = await this.link.drain(400, 1200);
-      if (reply.length) break;
+      if (hasEditorHandshake(reply)) break;
       await sleep(1500);
     }
-    if (!reply.length) { deviceMsg("No reply — is the LF+ connected and powered?"); await this.link.close(); this.link = null; return false; }
+    if (!hasEditorHandshake(reply)) { deviceMsg("No reply — is the LF+ connected and powered?"); await this.link.close(); this.link = null; return false; }
     await this.link.write(u8(App.session.dev_session())); // CA session-begin (no reply)
     await this.link.drain(300, 600);
     onDeviceConnected(true);
@@ -119,7 +144,11 @@ const Device = {
       let data = await this.link.drain(1000, 12000);
       if (!data.length) continue;
       if (data.length % rlen === 1) data = data.slice(0, -1); // drop trailing status byte
-      const n = Math.floor(data.length / rlen);
+      if (data.length % rlen) {
+        deviceMsg(`Malformed bulk reply for type ${rtype}: ${data.length} bytes is not a multiple of ${rlen}.`);
+        return;
+      }
+      const n = data.length / rlen;
       const lists = [];
       for (let i = 0; i < n; i++) lists.push(Array.from(data.slice(i * rlen, (i + 1) * rlen)));
       if (lists.length) recordsByType[rtype] = lists;
@@ -133,8 +162,7 @@ const Device = {
     // come back over their bulk commands above (0x08/0x09, found 2026-07-16 disassembling the
     // original v6.31 editor — see lfeditor/comms/protocol.py FOOT_READ_CMDS), so this loop is a
     // FALLBACK: it skips any per-record type `recordsByType` already has (mirrors pull_dump()'s
-    // Python fallback logic) and only runs for the rest — normally just IASwitch, which has no
-    // bulk command at all. Each per-record reply is a single bounded frame, so drainOneFrame
+    // Python fallback logic) and only runs for the rest. Each per-record reply is a single bounded frame, so drainOneFrame
     // returns the instant it sees the F7 terminator — no idle wait (see
     // WebSerialLink.drainOneFrame; found 2026-07-16 chasing a "hangs on reading device" report).
     // MAX_CONSECUTIVE_MISSES mirrors lfeditor/comms/protocol.py: a device that has stopped
@@ -151,7 +179,7 @@ const Device = {
       for (let recNum = 0; recNum < count; recNum++) {
         await this.link.write(u8(App.session.dev_per_record_command(cmd, recNum)));
         const data = await this.link.drainOneFrame(3000);
-        if (data.length) { App.session.dev_ingest_per_record(data); misses = 0; }
+        if (data.length && App.session.dev_ingest_per_record(data, rtype, recNum)) { misses = 0; }
         else if (++misses >= MAX_CONSECUTIVE_MISSES) break;
         if ((recNum + 1) % 25 === 0 || recNum + 1 === count) {
           deviceMsg(`Reading ${tname}… (${recNum + 1}/${count})`);

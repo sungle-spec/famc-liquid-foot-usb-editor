@@ -360,8 +360,8 @@ def _read_one_reply(transport: Transport, overall_timeout: float = 3.0) -> bytes
 def pull_records_per_record(transport: Transport, model: int = DEFAULT_MODEL,
                             cmds=None, on_progress=None,
                             max_consecutive_misses: int = MAX_CONSECUTIVE_MISSES) -> list[Frame]:
-    """Read Song/Setlist/IASwitch one record at a time (see FOOT_PER_RECORD_CMDS) — the path
-    the bulk get-commands in FOOT_READ_CMDS cannot reach.
+    """Read Song/Setlist/IASwitch one record at a time (see FOOT_PER_RECORD_CMDS) — the
+    fallback path when a device does not answer the bulk get-commands for those types.
 
     Assumes `connect()` has already put the device in Editor Mode. Unlike `pull_records`, the
     device's reply to each request is already a genuine .syx record frame, so it is parsed

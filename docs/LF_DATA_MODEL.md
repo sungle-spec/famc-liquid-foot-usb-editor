@@ -11,12 +11,12 @@ so on-wire **lengths come from the dump**, not the JAR constants.
 | `Song` | 2 | 76 | 125 (+ ext 11) | name, ordered preset list, per-song settings |
 | `IASwitch` | 3 | 131 | 250 | one IA-slot: label, type (momentary/toggle/step…), step list, MIDI/command payloads |
 | `Config`/`GlobalConfig` | 4 | — | 250 | global device settings (MIDI chan, sysex id, hardware, LCD, external-device sync, tempo) |
-| `Setlist` | 5 | 37 | 90 | name, ordered song list (`SETLIST_PRESETS_MAX=20`) |
+| `Setlist` | 5 | 37 | 90 | name, ordered song list (60 slots in v6) |
 | `SysexMSG` | 6 | 34 | 42 | a user sysex string (16 data + 16-char name + link) the controller can transmit |
-| *(v6 table 7)* | 7 | — | 210 ×50 | likely **IA-Maps** (button→IA-slot maps; editor "IA-Maps" tab) |
-| *(v6 table 8)* | 8 | — | 100 ×60 | likely **Pages / Groups / Exp-pedal** global tables |
-| *(v6 preset ext)* | 9,10 | — | 80 / 160 ×384 | per-preset v6 additions (scenes, colors, extra messages) |
-| *(v6 song ext)* | 11 | — | 96 ×254 | per-song v6 additions |
+| `Page` | 7 | — | 210 ×50 | page / pedalboard button maps (editor "Pages" tab) |
+| `IAMap` | 8 | — | 100 ×60 | button→IA-slot maps (editor "IA-Maps" tab) |
+| `PresetExt9` / `PresetExt10` | 9,10 | — | 80 / 160 ×384 | per-preset IA-Slot Defined Labels and Preset MAP Labels |
+| `SongExt11` | 11 | — | 96 ×254 | per-song LCD Button Labels |
 
 ## Key counts (constants → v6 actuals)
 
@@ -162,7 +162,7 @@ the visual grid order (e.g. Current Mode at 146, Change Page at 147), so each wa
 | 16–23 | nick name | |
 | 24–31 | **initial IA-slot ON states** | 8-byte bitfield; slot N (1-based) → byte `24+(N-1)//8`, bit `(N-1)%8` |
 | 44–75 | step names | 4 × 8-char ASCII (STEP # 1 …) |
-| 76–139 | **command programming** | 16 entries × 4 bytes `[func, b1, b2, b3]`. func: 0 Empty, 1 MIDI Command (b1/b2/b3 = MIDI status/data1/data2), 10 IA-ON / 11 IA-OFF / 12 IA-Toggle / 13 IA-Resend Trig (map) / 14 IA-Set-Step (b1 = value) |
+| 76–139 | **command programming** | 16 entries × 4 bytes `[func, b1, b2, b3]`. func: 0 Empty, 1 MIDI Command (b1/b2/b3 = MIDI status/data1/data2), 10 IA-ON / 11 IA-OFF / 12 IA-Toggle / 13 Set Color / 14 Preset Store. IA Resend (map) is 21; IA Set Step Number is 56. Full table below. |
 | 40 | **default page** | 0 = use currently-active page, else page number |
 | 41 | **flags A** | bit0 resend IA-slots, bit1 resend globals, bit2 replace-global-IAs, bit4 act-as-IA-slot, bit5 allow-multi-press, bit7 reset-btn-non-preset-fn |
 | 42 | **flags B** | bit0 IA-effects, bit1 process-preset-commands-after-IAs, bit2 sync-preset-name, bit3 reset-btn-preset-fn, bit4 exp-block master, bit5 send-as-bypass |

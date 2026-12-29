@@ -84,21 +84,31 @@ def detect_state() -> DeviceState:
     """Inspect the machine and report how the Foot is currently reachable (read-only)."""
     from .ports import find_serial_ports
     ports = [p.name for p in find_serial_ports()]
-    if ports:
-        return DeviceState(READY, _STATE_TEXT[READY], pid=SERIAL_PID, serial_ports=ports)
     try:
         devs = _ftdi_usb_devices()
     except Exception as exc:  # NoBackendError or any libusb failure
+        # Connect only needs a serial port. If libusb cannot inspect USB PIDs, a visible
+        # FTDI serial port is still treated as ready so an already-enabled Foot can connect.
+        if ports:
+            return DeviceState(READY, _STATE_TEXT[READY], pid=SERIAL_PID, serial_ports=ports)
         if "backend" in str(exc).lower():
             return DeviceState(NO_BACKEND, _STATE_TEXT[NO_BACKEND])
         return DeviceState(NO_BACKEND, f"{_STATE_TEXT[NO_BACKEND]} ({exc})")
     pids = {int(d.idProduct) for d in devs}
-    if SERIAL_PID in pids:
-        return DeviceState(ENABLED_NO_PORT, _STATE_TEXT[ENABLED_NO_PORT], pid=SERIAL_PID)
+    # A still-custom Foot must win over an unrelated FTDI serial adapter, otherwise Enable
+    # stays hidden and the wizard reports READY for the wrong device.
     if FAMC_CUSTOM_PID in pids:
-        return DeviceState(NEEDS_ENABLE, _STATE_TEXT[NEEDS_ENABLE], pid=FAMC_CUSTOM_PID)
+        return DeviceState(NEEDS_ENABLE, _STATE_TEXT[NEEDS_ENABLE], pid=FAMC_CUSTOM_PID,
+                           serial_ports=ports)
+    if SERIAL_PID in pids:
+        if ports:
+            return DeviceState(READY, _STATE_TEXT[READY], pid=SERIAL_PID, serial_ports=ports)
+        return DeviceState(ENABLED_NO_PORT, _STATE_TEXT[ENABLED_NO_PORT], pid=SERIAL_PID)
     if pids:
-        return DeviceState(OTHER_FTDI, _STATE_TEXT[OTHER_FTDI], pid=sorted(pids)[0])
+        return DeviceState(OTHER_FTDI, _STATE_TEXT[OTHER_FTDI], pid=sorted(pids)[0],
+                           serial_ports=ports)
+    if ports:
+        return DeviceState(READY, _STATE_TEXT[READY], pid=SERIAL_PID, serial_ports=ports)
     return DeviceState(NO_DEVICE, _STATE_TEXT[NO_DEVICE])
 
 
