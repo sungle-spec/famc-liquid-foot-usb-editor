@@ -39,15 +39,42 @@ def test_a_remapped_position_shows_the_slot_that_map_assigns():
     assert ns.display_names(d, ns.DISPLAY_MAP_NONE, 0)[0] == ns.ia_names(d)[0]   # no map: unchanged
 
 
+def test_numbered_references_survive_sparse_out_of_order_records():
+    from lfeditor.codec import Dump
+    from lfeditor.model.preset import IA_SLOT_MAP_OFF
+    from lfeditor.webapi import Session
+
+    full = _dump()
+    slot1, slot5 = (full.records(3)[i] for i in (0, 4))
+    slot1.name, slot5.name = "DIRECT", "FUZZ"
+    map2 = full.records(8)[1]
+    map2.values[MAP_OFF] = 4
+    preset = full.presets[2]
+    preset.values[IA_SLOT_MAP_OFF] = 1
+    page = full.pages[2]
+    page.nick = "SOLO"
+    data = Dump([map2.frame, slot5.frame, page.frame, slot1.frame, preset.frame]).to_bytes()
+    session = Session()
+    session.load(data)
+
+    assert session.display_map_options(0)[-1][:2] == ["1", f"Map 002 — {map2.name.strip()}"]
+    for choice, force, preset_idx in (("auto", 2, -1), ("1", 0, -1), ("preset", 0, 0)):
+        assert session.display_names(choice, force, preset_idx)[:2] == ["FUZZ", ""]
+    assert session.display_names("auto", 0)[:5] == ["DIRECT", "", "", "", "FUZZ"]
+    assert len(session.display_names("none")) == 60
+    assert session.page_names()[:3] == ["", "", "SOLO"]
+    assert session.save() == data
+
+
 def test_auto_follows_the_pages_force_ia_map_else_map_one():
     d = _dump()
-    n = len(d.records(8))
+    n = range(len(d.records(8)))
     assert ns.display_map_index(ns.DISPLAY_MAP_AUTO, 0, n) == 0           # no force -> Map 1
     assert ns.display_map_index(ns.DISPLAY_MAP_AUTO, 2, n) == 1           # force map 2 -> record 1
     assert ns.display_map_index(ns.DISPLAY_MAP_AUTO, 99, n) == 0          # out of range -> Map 1
     assert ns.display_map_index(ns.DISPLAY_MAP_NONE, 2, n) is None
     assert ns.display_map_index(5, 0, n) == 5 and ns.display_map_index(999, 0, n) == 0
-    assert ns.display_map_index(ns.DISPLAY_MAP_AUTO, 0, 0) is None        # no maps in the file
+    assert ns.display_map_index(ns.DISPLAY_MAP_AUTO, 0, ()) is None       # no maps in the file
 
 
 def test_unassigned_or_out_of_range_cells_are_blank_not_a_crash():
@@ -145,6 +172,7 @@ def test_desktop_auto_follows_force_ia_map_and_a_map_edit_shows_on_return(win):
     pages = win.pages
     d = win.dump
     _name_slot(d, 4, "FUZZ")
+    win.refresh_record_names()
     d.records(8)[1].values[MAP_OFF + 0] = 4
     pages._rec.values[FORCE_IA_MAP_OFF] = 2             # this page forces Map 2
     pages._apply_display_map()
@@ -177,6 +205,28 @@ def test_stored_bytes_unchanged_by_picking_a_map(win):
     assert [list(r.values) for r in win.dump.records(7)] == snap
 
 
+@pytest.mark.parametrize("mode", [ns.MODE_ORIGINAL, ns.MODE_MANUAL, ns.MODE_AUTO])
+def test_display_map_respects_desktop_name_updates(win, mode):
+    from lfeditor.ui.app import TAB_ORDER
+
+    win.set_name_sync_mode(mode)
+    win.show()
+    pages = win.pages
+    pages.current_record().values[FUNC1_OFF] = 128
+    slots = win.tab_widgets[TAB_ORDER.index("IA-Slot")]
+    win.tabs.setCurrentWidget(slots)
+    name = slots.header.name
+    name.setText("RENAMED")
+    name.editingFinished.emit()
+    win.tabs.setCurrentWidget(pages)
+
+    force = next(f.w for f in pages._param_fields if f.offset == FORCE_IA_MAP_OFF)
+    force.setValue(2)
+    assert ("RENAMED" in pages.f_values[0].currentText()) == (mode == ns.MODE_AUTO)
+    win.refresh_record_names()
+    assert pages.f_values[0].currentText() == "(001) RENAMED"
+
+
 # ---- "Per last selected Preset" ----
 def test_per_preset_uses_the_presets_own_map_and_ignores_force_ia_map():
     from lfeditor.model.preset import IA_SLOT_MAP_OFF
@@ -197,6 +247,8 @@ def test_desktop_per_preset_follows_the_last_selected_preset(win):
     from lfeditor.ui.app import TAB_ORDER
     pages, d = win.pages, win.dump
     _name_slot(d, 4, "FUZZ")
+    win.refresh_record_names()
+    win.show()
     d.records(8)[1].values[MAP_OFF + 0] = 4
     presets = win.tab_widgets[TAB_ORDER.index("Presets")]
     d.records(1)[5].values[IA_SLOT_MAP_OFF] = 1         # preset 6 -> Map 2; the rest use Map 1
@@ -207,8 +259,6 @@ def test_desktop_per_preset_follows_the_last_selected_preset(win):
     assert pages._ia[0] != "FUZZ"                       # preset 1 (Map 1) is the last selected
     presets._goto(5)                                    # the user opens preset 6 on the Presets tab
     win.tabs.setCurrentIndex(TAB_ORDER.index("Pages"))  # ...and comes back to Pages
-    pages._populate_display_map_combo()                  # what showEvent does on returning to Pages
-    pages._apply_display_map()
     assert pages._ia[0] == "FUZZ"
     assert "#6" in cb.itemText(cb.findData(ns.DISPLAY_MAP_PRESET))
 
@@ -219,3 +269,29 @@ def test_desktop_per_preset_is_greyed_out_with_no_file(qapp, isolated_qsettings)
     assert w.last_selected_preset() is None
     pages = w.tab_widgets[TAB_ORDER.index("Pages")]
     assert pages._last_preset() is None
+    combo = pages.display_map_combo
+    assert not combo.model().item(combo.findData(ns.DISPLAY_MAP_PRESET)).isEnabled()
+
+
+def test_loading_partial_backups_discards_previous_page_and_preset(win, tmp_path, monkeypatch):
+    from lfeditor.codec import Dump
+
+    monkeypatch.setattr(win, "_confirm_discard", lambda: True)
+    pages = win.pages
+    win.tabs.setCurrentWidget(pages)
+    combo = pages.display_map_combo
+    combo.setCurrentIndex(combo.findData(ns.DISPLAY_MAP_PRESET))
+    partial = tmp_path / "partial.syx"
+    Dump([win.dump.pages[1].frame]).to_file(partial)
+    win.load(str(partial))
+    assert pages.current_record().number == 2
+    assert not combo.model().item(combo.findData(ns.DISPLAY_MAP_PRESET)).isEnabled()
+    assert combo.currentData() == ns.DISPLAY_MAP_AUTO
+
+    Dump([_dump().presets[0].frame]).to_file(partial)
+    win.load(str(partial))
+    assert pages.current_record() is None
+    assert not pages.header.name.isEnabled()
+    assert pages.header.name.text() == ""
+    win.copy_record()
+    assert win._record_clip is None

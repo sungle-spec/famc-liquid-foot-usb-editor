@@ -19,6 +19,7 @@ from .config import COLOR_NAMES
 FUNC1_OFF = 24
 FUNC2_OFF = 84
 NUM_BUTTONS = 60
+NUM_PAGES = 50
 
 # Per-button packed-flags array: value[144 + button] for button 0..59. Pinned by diff-RE
 # (toggling one button-1 control at a time and watching value[144]):

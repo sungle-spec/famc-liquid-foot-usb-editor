@@ -112,8 +112,9 @@ def _pages_tab() -> dict:
     from .ui.help_text import FIELD_HELP
     return {
         "help": dict(FIELD_HELP.get("Pages", {})),
-        "name": "Pages", "kind": "pages", "type": 7,
+        "name": "Pages", "kind": "pages", "type": 7, "title": "Page", "has_name": P.Page.has_name,
         "buttons": P.NUM_BUTTONS,
+        "page_choices": P.NUM_PAGES,
         "func1_off": P.FUNC1_OFF, "func2_off": P.FUNC2_OFF,
         "button_param_off": P.BUTTON_PARAM_OFF,
         "trigger_type_mask": P.BTN_TRIGGER_TYPE_MASK,

@@ -20,7 +20,10 @@ const App = {
   get(t, i, off) { return this.session.get(t, i, off); },
   set(t, i, off, v) { this.session.set(t, i, off, v); this.markDirty(); window.dispatchEvent(new CustomEvent("lf-set", { detail: { t, i, off } })); },
   getStr(t, i, off, len) { return this.session.get_str(t, i, off, len); },
-  setStr(t, i, off, len, s) { this.session.set_str(t, i, off, len, s); this.markDirty(); },
+  setStr(t, i, off, len, s) {
+    this.session.set_str(t, i, off, len, s); this.markDirty();
+    if (t === 7) window.dispatchEvent(new Event("lf-page-name"));
+  },
   names(t) { const p = this.session.names(t); const a = p.toJs(); p.destroy(); return a; },
   rawNames(t) { const p = this.session.raw_names(t); const a = p.toJs(); p.destroy(); return a; },
   decodeButton(b) { return this.session.decode_button(b); },
@@ -28,6 +31,7 @@ const App = {
   // preset = the Presets tab's current record (the "last selected Preset"), or -1 before a file is open
   displayNames(choice, force, preset) { const p = this.session.display_names(choice, force, preset); const a = p.toJs(); p.destroy(); return a; },
   displayMapOptions(preset) { const p = this.session.display_map_options(preset); const a = p.toJs(); p.destroy(); return a; },
+  pageNames() { const p = this.session.page_names(); const a = p.toJs(); p.destroy(); return a; },
   // command-table helpers (kept identical to the desktop CommandTableField)
   channelNames() { const p = this.session.channel_names(); const a = p.toJs(); p.destroy(); return a; },
   midiTypes() { const p = this.session.midi_msg_types(); const a = p.toJs({ dict_converter: Object.fromEntries }); p.destroy(); return a; },

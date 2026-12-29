@@ -148,7 +148,8 @@ class Session:
     def display_names(self, choice: str = "auto", force_ia_map: int = 0, preset_idx: int = -1) -> list:
         """The 60 labels for the Pages tab's IA Slot choices under the chosen display map."""
         from . import name_sync
-        return name_sync.display_names(self.dump, self._display_choice(choice), int(force_ia_map),
+        return name_sync.display_names(self.dump if self.dump is not None else Dump(),
+                                       self._display_choice(choice), int(force_ia_map),
                                        self._preset(preset_idx))
 
     def display_map_options(self, preset_idx: int = -1) -> list:
@@ -157,7 +158,11 @@ class Session:
         return [[str(c), label, enabled] for c, label, enabled
                 in name_sync.display_map_options(self.dump, self._preset(preset_idx))]
 
-    # ---- Pages: decode a button-function byte to its display name ----
+    # ---- Pages: button-function labels ----
+    def page_names(self) -> list[str]:
+        from .name_sync import page_names
+        return page_names(self.dump) if self.dump is not None else []
+
     def decode_button(self, byte: int) -> str:
         from .model.page import decode_button_function
         return decode_button_function(byte)

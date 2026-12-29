@@ -30,6 +30,11 @@ def test_schema_is_valid_json_covering_all_11_tabs():
     assert kinds["Global"] == "global" and kinds["Presets"] == "record"
 
 
+def test_pages_schema_enables_the_record_header_name_and_nick_fields():
+    pages = next(tab for tab in tab_schema()["tabs"] if tab["kind"] == "pages")
+    assert pages["has_name"] is True
+
+
 @requires_rjm
 def test_every_field_offset_is_in_range_for_its_record():
     dump = Dump.from_file(RJM)

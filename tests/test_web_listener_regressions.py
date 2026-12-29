@@ -1,9 +1,12 @@
 """Execute renderer listener lifecycle in Node with a minimal DOM."""
+import json
 import pathlib
 import shutil
 import subprocess
 
 import pytest
+
+from lfeditor.schema import schema_json
 
 
 def test_navigation_releases_dependent_enum_listeners():
@@ -196,3 +199,80 @@ assert.equal(App.session.dirty, {js(expected)});
 assert.equal(App.loaded, true);
 '''
     subprocess.run([node, "-e", script], check=True, capture_output=True, text=True)
+
+
+def test_pages_map_fallback_and_page_nicknames_relabel_the_board_and_pickers():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node is required for renderer runtime regression")
+    renderer = pathlib.Path(__file__).resolve().parents[1] / "web" / "render.js"
+    tab = next(t for t in json.loads(schema_json())["tabs"] if t["kind"] == "pages")
+    script = r'''
+const fs = require("fs"), vm = require("vm"), assert = require("node:assert/strict");
+class Element {
+  constructor(tag) {
+    this.tag = tag;
+    this.children = [];
+    this.dataset = {};
+    this.style = {};
+    this.classList = { toggle() {} };
+  }
+  appendChild(child) { this.children.push(child); }
+  append(...children) { this.children.push(...children); }
+  set innerHTML(_) { this.children = []; }
+  get options() { return this.children; }
+  querySelectorAll(selector) {
+    const classes = selector.slice(1).split(".");
+    return this.children.flatMap(child => {
+      const match = classes.every(c => (child.className || "").split(" ").includes(c));
+      return [...(match ? [child] : []), ...child.querySelectorAll(selector)];
+    });
+  }
+  querySelector(selector) { return this.querySelectorAll(selector)[0]; }
+}
+global.document = { createElement: tag => new Element(tag) };
+global.window = new EventTarget();
+vm.runInThisContext(fs.readFileSync(process.argv[1], "utf8"));
+const tab = JSON.parse(process.argv[2]);
+const bytes = {
+  [tab.func1_off]: 128,
+  [tab.func2_off]: 202,
+  [tab.params.force_ia_map_off]: 2,
+};
+let nick = "SOLO";
+const app = {
+  displayMap: "preset",
+  count: () => 1,
+  pageNames: () => ["", "", nick],
+  rawNames: () => ["", "", "Full name"],
+  get: (t, i, off) => bytes[off] || 0,
+  set: (t, i, off, value) => { bytes[off] = value; },
+  displayMapOptions: () => [["auto", "Auto", true], ["preset", "Preset", false], ["none", "No map", true]],
+  displayNames: (choice, force) => [choice === "auto" && force === 2 ? "FUZZ" : "DIRECT"],
+};
+const root = new Element("root");
+LFRender.renderTab(app, tab, 0, root);
+const selectedTile = root.querySelectorAll(".switchtile").find(tile => tile.dataset.btn === 0);
+const functionValues = i => root.querySelectorAll(".funcpick")[i].children[1];
+const mapPicker = root.querySelector(".displaymap");
+assert.equal(mapPicker.value, "auto");
+assert.equal(selectedTile.querySelector(".tilefn.f1").textContent, "(001) FUZZ");
+assert.equal(functionValues(0).options[0].textContent, "(001) FUZZ");
+assert.equal(selectedTile.querySelector(".tilefn.f2").textContent, "(003) SOLO");
+assert.equal(functionValues(1).options[2].textContent, "(003) SOLO");
+assert.equal(functionValues(1).value, "3");
+assert.equal(functionValues(1).options.length, 50);
+
+mapPicker.value = "none";
+mapPicker.onchange();
+assert.equal(selectedTile.querySelector(".tilefn.f1").textContent, "(001) DIRECT");
+assert.equal(functionValues(0).value, "1");
+nick = "LEAD";
+window.dispatchEvent(new Event("lf-page-name"));
+assert.equal(selectedTile.querySelector(".tilefn.f2").textContent, "(003) LEAD");
+assert.equal(functionValues(1).options[2].textContent, "(003) LEAD");
+assert.equal(bytes[tab.func1_off], 128);
+assert.equal(bytes[tab.func2_off], 202);
+'''
+    run = subprocess.run([node, "-e", script, str(renderer), json.dumps(tab)], capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr

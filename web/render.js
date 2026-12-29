@@ -396,14 +396,16 @@ const LFRender = (() => {
 
   function renderPages(app, tab, idx) {
     const T = tab.type, pad2 = (n) => String(n).padStart(2, "0");
+    if (!app.count(T)) return el("div", "note", "No Page records in this file.");
     const GROUP_SIZE = 12, NUM_GROUPS = Math.floor(tab.buttons / GROUP_SIZE);
     // The IA Slot choices are positions in whichever IA-Map is live when the page runs; label them via
     // the chosen display map (display-only, like the original's "IA Map to Use for Display").
-    app.displayMap = app.displayMap || "auto";
     const forceMap = () => app.get(T, idx, tab.params.force_ia_map_off);
-    const lastPreset = () => (app.recIndex && app.recIndex["Presets"]) || 0;   // the Presets tab's current record
-    let ia = app.displayNames(app.displayMap, forceMap(), lastPreset());
-    const pages = app.rawNames(7), pageCount = pages.length || 50;
+    const lastPreset = app.recIndex?.Presets ?? 0;
+    const mapOptions = app.displayMapOptions(lastPreset);
+    if (!mapOptions.some(([value, , enabled]) => value === app.displayMap && enabled)) app.displayMap = "auto";
+    let ia = app.displayNames(app.displayMap, forceMap(), lastPreset);
+    let pages = app.pageNames();
     const sysfns = tab.system_functions;
     const HELP = tab.help || {};
     let sel = 0, group = 0;
@@ -443,7 +445,7 @@ const LFRender = (() => {
         else if (t === "preset") for (let n = 1; n <= 60; n++) { const o = el("option", null, `PRESET B#${pad2(n)}`); o.value = String(n); valSel.appendChild(o); }
         else if (t === "func") for (const k of Object.keys(sysfns)) { const o = el("option", null, sysfns[k]); o.value = k; valSel.appendChild(o); }
         else if (t === "ia") for (let s = 1; s <= 60; s++) { const o = el("option", null, `(${String(s).padStart(3, "0")}) ${ia[s - 1] || ""}`.trim()); o.value = String(s); valSel.appendChild(o); }
-        else if (t === "page") for (let pg = 1; pg <= pageCount; pg++) { const o = el("option", null, `(${String(pg).padStart(3, "0")}) ${pages[pg - 1] || ""}`.trim()); o.value = String(pg); valSel.appendChild(o); }
+        else if (t === "page") for (let pg = 1; pg <= tab.page_choices; pg++) { const o = el("option", null, `(${String(pg).padStart(3, "0")}) ${pages[pg - 1] || ""}`.trim()); o.value = String(pg); valSel.appendChild(o); }
       }
       function sync() { const b = app.get(T, idx, off), t = decodeType(b); typeSel.value = t; fillVals(t); if (t !== "empty") valSel.value = String(byteToVal(t, b)); }
       typeSel.onchange = () => { fillVals(typeSel.value); const v = valSel.value ? parseInt(valSel.value, 10) : (valSel.firstChild ? parseInt(valSel.firstChild.value, 10) : 0); app.set(T, idx, off, compose(typeSel.value, v) & 0xFF); sync(); onChange && onChange(); };
@@ -460,14 +462,13 @@ const LFRender = (() => {
 
     // re-label tiles + the open button's IA Slot list after the display map (or Force IA map) changed
     function relabel() {
-      const next = app.displayNames(app.displayMap, forceMap(), lastPreset());
+      const next = app.displayNames(app.displayMap, forceMap(), lastPreset);
       if (JSON.stringify(next) === JSON.stringify(ia)) return;
       ia = next; paintBoard(); renderDef();
     }
     function displayMapPicker() {
       const s = el("select");
-      for (const [v, label, enabled] of app.displayMapOptions(lastPreset())) { const o = el("option", null, label); o.value = v; o.disabled = !enabled; s.appendChild(o); }
-      if (![...s.options].some(o => o.value === app.displayMap && !o.disabled)) app.displayMap = "auto";
+      for (const [v, label, enabled] of mapOptions) { const o = el("option", null, label); o.value = v; o.disabled = !enabled; s.appendChild(o); }
       s.value = app.displayMap;
       s.title = "A button's IA Slot choice N means 'position N of whichever IA-Map is live when the page runs'. " +
         "Pick a map here to label the 60 choices with the IA-Slots that map assigns. Display only — nothing is " +
@@ -529,6 +530,11 @@ const LFRender = (() => {
     const refreshSelTile = () => { const s = tiles.findIndex(t => +t.dataset.btn === sel); if (s >= 0) paintTile(s); };
     const renderDef = () => { defHost.innerHTML = ""; defHost.appendChild(buttonDef(sel, refreshSelTile)); };
     const selectButton = (b) => { sel = b; group = Math.floor(b / GROUP_SIZE); paintBoard(); paintGroups(); renderDef(); };
+    window.addEventListener("lf-page-name", () => {
+      pages = app.pageNames();
+      paintBoard();
+      renderDef();
+    }, { signal: renderSignal });
 
     const board = el("div", "pedalboard");
     for (let slot = 0; slot < GROUP_SIZE; slot++) {

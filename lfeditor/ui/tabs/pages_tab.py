@@ -27,11 +27,10 @@ from ...model.page import (
     BTN_TRIGGER_TYPES, BTN_FUNC1_SCROLLS_BIT, BTN_FUNC2_SCROLLS_BIT, BTN_DOUBLE_TAP_BIT,
     BTN_WAIT_RELEASE_BIT, STATUS1_LED_OFF, FORCE_MODE_OFF, ALL_BTN_DBL_BIT, MENU_TRIGGER_OFF,
     FORCE_IA_MAP_OFF, IA_SLOT_TRIG_NUM_OFF, PRESET_BTN_COLORS_OFF, PRESET_BTN_COLOR_NAMES,
-    decode_button_function, PAGE_SYSTEM_FUNCTIONS,
+    decode_button_function, PAGE_SYSTEM_FUNCTIONS, NUM_PAGES,
 )
 from ...model.config import COLOR_NAMES
-from ...name_sync import (
-    DISPLAY_MAP_AUTO, DISPLAY_MAP_PRESET, display_map_options, display_names, page_names)
+from ...name_sync import DISPLAY_MAP_AUTO, display_map_options, display_names, ia_names, page_names
 
 GROUP_SIZE = 12          # one page-group = 12 physical buttons (4 cols × 3 rows)
 NUM_GROUPS = NUM_BUTTONS // GROUP_SIZE  # 5 groups, start values 1/13/25/37/49
@@ -187,6 +186,7 @@ class PagesTab(QWidget):
         self._sel = 0           # absolute selected button index
         self._group = 0         # current page-group shown on the board
         self._ia: list[str] = []            # the 60 IA-Slot labels shown (via the display map)
+        self._ia_slot_names: list[str] = []  # refreshed according to Settings > Name updates
         self._page_names: list[str] = []
         self._dump = None
         self._display_choice = DISPLAY_MAP_AUTO   # "IA Map to use for display" (not stored in the file)
@@ -200,7 +200,7 @@ class PagesTab(QWidget):
         split.addWidget(self.rail)
         self.rail.hide()
 
-        detail = QWidget()
+        self._detail = detail = QWidget()
         dl = QVBoxLayout(detail)
         dl.setContentsMargins(10, 8, 8, 8)
         dl.setSpacing(8)
@@ -225,6 +225,8 @@ class PagesTab(QWidget):
         split.addWidget(detail)
         split.setStretchFactor(1, 1)
         split.setSizes([210, 1070])
+        self._populate_display_map_combo()
+        detail.setEnabled(False)
 
     # --- panels ---
     def _board_panel(self) -> QWidget:
@@ -407,7 +409,7 @@ class PagesTab(QWidget):
 
     def _display_names(self) -> list[str]:
         return display_names(self._dump, self._display_choice, self._force_ia_map(),
-                             self._last_preset())
+                             self._last_preset(), slot_names=self._ia_slot_names)
 
     def _on_display_map_changed(self, _i=None) -> None:
         self._display_choice = self.display_map_combo.currentData()
@@ -426,29 +428,35 @@ class PagesTab(QWidget):
             self._select(self._sel)
 
     def showEvent(self, event):
-        # a map may have been edited on the IA-Maps tab (or names on IA-Slot) since we were shown
+        # Map assignments and the last selected Preset can change while Pages is hidden.
         super().showEvent(event)
         if self._dump is not None:
             self._populate_display_map_combo()      # the last selected Preset may have changed
             self._apply_display_map()
 
     def set_dump(self, dump) -> None:
+        self._rec = None
         self._dump = dump
         self._records = dump.records(self.type_)
-        self._presets = [(getattr(r, "name", "") or "").strip() for r in dump.presets]
+        self._ia_slot_names = ia_names(dump)
         self._populate_display_map_combo()
-        self._ia = self._display_names()
         self._page_names = page_names(dump)
         self.rail.set_records(self._records)
         self.header.set_count(len(self._records))
         if self._records:
             self.rail.list.setCurrentRow(0)
+        else:
+            self.header.bind(None)
+            for tile in self.tiles:
+                tile.set_button(tile.abs_index, "", "")
+        self._detail.setEnabled(bool(self._records))
 
     def refresh_names(self, dump, types) -> None:
         """Re-read IA-Slot / Page names (see lfeditor/name_sync.py) and redraw the button tiles and
         the Function 1/2 value dropdowns, keeping the selected button and its function values."""
         self._dump = dump
         self._populate_display_map_combo()          # map names may have changed too
+        self._ia_slot_names = ia_names(dump)
         self._ia = self._display_names()
         self._page_names = page_names(dump)
         if self._rec is not None:
@@ -587,7 +595,7 @@ class PagesTab(QWidget):
                     nm = self._ia[s - 1] if s - 1 < len(self._ia) else ""
                     vc.addItem(f"({s:03d}) {nm}".rstrip(), s)
             elif typ == "page":
-                for p in range(1, 51):
+                for p in range(1, NUM_PAGES + 1):
                     nm = self._page_names[p - 1] if p - 1 < len(self._page_names) else ""
                     vc.addItem(f"({p:03d}) {nm}".rstrip(), p)
         vc.blockSignals(False)

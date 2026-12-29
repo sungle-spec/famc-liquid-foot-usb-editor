@@ -345,7 +345,7 @@ class MainWindow(QMainWindow):
         """The Preset record most recently shown on the Presets tab, or None (no file / no presets).
         Used by the Pages tab's "Per last selected Preset" display map."""
         presets = self.tab_widgets[TAB_ORDER.index("Presets")]
-        return getattr(presets, "_rec", None) if self.dump is not None else None
+        return presets.current_record() if self.dump is not None and presets._records else None
 
     def _on_name_timer(self):
         if self.name_sync_mode() == name_sync.MODE_AUTO:   # defensive: never act outside Automatic
