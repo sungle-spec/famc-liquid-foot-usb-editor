@@ -16,7 +16,7 @@ How the unit takes a firmware update (the receiver routine, 0x409C in the 12+ im
    actual flashing.
 
 Any failed check shows "Firmware Failed / Error N" for about four seconds and returns, with the
-installed firmware untouched (the application has no code that writes program flash).
+installed firmware untouched in the traced receiver path.
 `DEVICE_ERRORS` maps N to its meaning, and `device_preflight()` runs the same checks on the host
 so a bad image never leaves the computer.
 
@@ -223,10 +223,9 @@ def describe_inspection(insp: FirmwareInspection, max_strings: int = 12) -> str:
     lines.append(f"vectors  : {'standard FAMC layout' if insp.vectors_ok else 'NOT the standard layout'}")
     lines.append(f"code     : {insp.code_bytes:,} bytes ({insp.code_fraction * 100:.0f}% of image) "
                  f"in ~{insp.functions} functions; {insp.decode_failures} decode failures")
-    lines.append("flash    : " + ("this code CAN write program flash (contains table writes)"
+    lines.append("flash    : " + ("table-write instructions found in traced code"
                                   if insp.writes_program_flash else
-                                  "this code never writes program flash itself (no table writes); "
-                                  "flashing is done by the boot loader"))
+                                  "no table-write instructions found in traced code"))
     lines.append(f"strings  : {len(insp.strings)} printable runs (the unit's LCD text table)")
     for addr, s in insp.notable[:max_strings]:
         lines.append(f"  {addr:#07x}  {s}")

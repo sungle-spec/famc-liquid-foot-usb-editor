@@ -86,8 +86,8 @@ consistent with the manual's hold-B7-at-power-on), one that looks like the on-de
    code checks both, including the port the editor protocol runs on. (The 2013 editor used MIDI IN;
    whether the editor cable also works is untested.)
 2. checks the frame as it arrives and **stores the image in external memory** through the port
-   latches. The application contains **no code that writes program flash** (no table-write
-   instruction anywhere, tested for every model), so receiving cannot damage the running firmware;
+   latches. The traced receiver path stages and verifies the image before handing control to the
+   boot loader. Static inspection found no table-write instructions in the traced application code;
 3. after the last byte checks the `F7`, the checksum trailer and the model letter, then reads the
    stored copy back and compares a second checksum;
 4. only if everything passes, writes an "update pending" record to EEPROM `0x3F5–0x3FD` (flag,

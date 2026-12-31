@@ -64,7 +64,8 @@ forum — the loader will verify whatever you feed it against the known-good has
 
 ## Route A — recover a bricked unit
 
-A unit bricked by a failed update has nothing to lose, and this is the documented rescue path:
+FAMC documented this recovery procedure. Whether the waiting screen can start when the
+application is damaged depends on the unit and the failure.
 
 1. Power the unit **off**. Cable computer MIDI OUT → device MIDI IN.
 2. **Hold B7 alone** and power on; keep holding until the unit indicates it is waiting for
@@ -88,8 +89,8 @@ something.
    **Backup**.
 2. Device menu → Utilities → **FIRMWARE LOADING** → SELECT → *"Waiting For Firmware"*
    (manual p.90).
-3. Same loader flow as Route A. The safest first test is **re-flashing the version you already
-   run** — any outcome is recoverable by definition if the flash path works.
+3. Same loader flow as Route A. For a planned hardware test, using the currently installed
+   version keeps the version constant. The result still depends on the transfer and boot loader.
 4. After restart: check the firmware version, pull a fresh backup, and confirm your rig
    decodes identically.
 
@@ -104,12 +105,13 @@ python -m lffirmware --image LF+12+_FIRM.syx --model 12+ --port "USB MIDI Interf
 
 `--inspect` (read-only) prints the firmware version/model, the PIC18 vectors (and whether they
 follow the layout of every FAMC release: reset to a boot loader above the image), the code/data
-split, whether the code can write program flash, the LCD string table, and the **unit's
-acceptance checks** with its error numbers — it exits non-zero if any check this computer can make
-fails. `--explain-error [N]` explains the number after `Firmware Failed / Error`.
-`--decode OUT.bin` (read-only) writes the image as raw little-endian PIC18 program memory for a
-disassembler. `--dry-run` performs every check and shows exactly what a real run would send — safe anywhere,
-no MIDI I/O. `--allow-unverified` is required for images not in the known-hash list.
+split, any table-write instructions found in traced code, LCD strings and a host-side
+preview of the **v6.32 receiver checks**. The command exits non-zero if a host check fails.
+Stored-image readback is checked by the unit. `--explain-error [N]` explains the number after `Firmware Failed / Error`.
+`--decode OUT.bin` exports raw little-endian PIC18 program memory for a disassembler after
+checking the checksum and declared length. Use a destination distinct from the source firmware file.
+`--dry-run` checks the file and selected model without opening a MIDI port. `--allow-unverified`
+is required for images outside the known-hash list.
 
 ## Tester protocol
 

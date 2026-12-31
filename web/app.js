@@ -20,7 +20,10 @@ const App = {
   get(t, i, off) { return this.session.get(t, i, off); },
   set(t, i, off, v) { this.session.set(t, i, off, v); this.markDirty(); window.dispatchEvent(new CustomEvent("lf-set", { detail: { t, i, off } })); },
   getStr(t, i, off, len) { return this.session.get_str(t, i, off, len); },
-  setStr(t, i, off, len, s) { this.session.set_str(t, i, off, len, s); this.markDirty(); },
+  setStr(t, i, off, len, s) {
+    this.session.set_str(t, i, off, len, s); this.markDirty();
+    if (t === 7) window.dispatchEvent(new Event("lf-page-name"));
+  },
   names(t) { const p = this.session.names(t); const a = p.toJs(); p.destroy(); return a; },
   rawNames(t) { const p = this.session.raw_names(t); const a = p.toJs(); p.destroy(); return a; },
   decodeButton(b) { return this.session.decode_button(b); },
@@ -28,6 +31,7 @@ const App = {
   // preset = the Presets tab's current record (the "last selected Preset"), or -1 before a file is open
   displayNames(choice, force, preset) { const p = this.session.display_names(choice, force, preset); const a = p.toJs(); p.destroy(); return a; },
   displayMapOptions(preset) { const p = this.session.display_map_options(preset); const a = p.toJs(); p.destroy(); return a; },
+  pageNames() { const p = this.session.page_names(); const a = p.toJs(); p.destroy(); return a; },
   // command-table helpers (kept identical to the desktop CommandTableField)
   channelNames() { const p = this.session.channel_names(); const a = p.toJs(); p.destroy(); return a; },
   midiTypes() { const p = this.session.midi_msg_types(); const a = p.toJs({ dict_converter: Object.fromEntries }); p.destroy(); return a; },
@@ -36,6 +40,7 @@ const App = {
   // sibling-extension label grids (PresetExt9/10, SongExt11)
   extLabel(pt, pi, et, i) { return this.session.ext_label(pt, pi, et, i); },
   setExtLabel(pt, pi, et, i, s) { this.session.set_ext_label(pt, pi, et, i, s); this.markDirty(); },
+  approveReplacement() { return !this.dirty || window.confirm("Discard unsaved edits?"); },
   markDirty(d = true) { this.dirty = d; document.getElementById("dirty").textContent = d ? "● unsaved" : ""; },
 };
 
@@ -49,8 +54,9 @@ async function boot() {
   setStatus("loading Python…");
   App.pyodide = await loadPyodide();
   document.getElementById("overlay-msg").textContent = "Loading the LF+ codec…";
-  const buf = await (await fetch("lfeditor_bundle.zip", { cache: "no-store" })).arrayBuffer();
-  App.pyodide.unpackArchive(buf, "zip");
+  const bundle = await fetch("lfeditor_bundle.zip", { cache: "no-store" });
+  if (!bundle.ok) throw new Error(`Could not load the editor bundle (HTTP ${bundle.status}).`);
+  App.pyodide.unpackArchive(await bundle.arrayBuffer(), "zip");
   App.pyodide.runPython("import sys; sys.path.insert(0, '.')");
   App.pyodide.runPython("import lfeditor.webapi as _w; session = _w.Session()");
   App.session = App.pyodide.globals.get("session");
@@ -71,17 +77,21 @@ function wireToolbar() {
   document.getElementById("btn-open").onclick = () => fileInput.click();
   fileInput.onchange = async (e) => {
     const f = e.target.files[0]; if (!f) return;
-    const buf = await f.arrayBuffer();
-    App.pyodide.FS.writeFile("/tmp/in.syx", new Uint8Array(buf));
-    loadFromFs(f.name);
+    e.target.value = "";
+    try {
+      const data = new Uint8Array(await f.arrayBuffer());
+      loadDocument(f.name, data);
+    } catch (e) { setStatus("Could not read file: " + e.message); }
   };
   document.getElementById("btn-save").onclick = saveFile;
   document.getElementById("btn-backup").onclick = saveFile;
   document.getElementById("factory").onchange = (e) => {
     const fname = e.target.value; if (!fname) return;
-    App.pyodide.runPython(`import shutil; shutil.copyfile("lfeditor/resources/factory/${fname}", "/tmp/in.syx")`);
-    loadFromFs(fname.replace(/^Factory_/, "").replace(/\.syx$/, "") + " (factory)");
     e.target.value = "";
+    try {
+      const data = App.pyodide.FS.readFile(`lfeditor/resources/factory/${fname}`);
+      loadDocument(fname.replace(/^Factory_/, "").replace(/\.syx$/, "") + " (factory)", data);
+    } catch (e) { setStatus("Could not read factory file: " + e.message); }
   };
   document.getElementById("btn-copy").onclick = doCopy;
   document.getElementById("btn-paste").onclick = doPaste;
@@ -111,11 +121,10 @@ function onDeviceConnected(on) {
   document.getElementById("btn-from").disabled = !on;
   document.getElementById("btn-to").disabled = !on;
 }
-function onDeviceRead(name, counts) {
-  // A first read is the open document; a read over an open one keeps (or adds) unsaved changes.
-  App.markDirty(App.loaded && (App.dirty || App.session.dirty));
-  App.session.dirty = App.dirty;
+function onDocumentLoaded(name, counts, dirty = false) {
   App.loaded = true; App.filename = name; App.recIndex = {};
+  App.markDirty(dirty);
+  App.session.dirty = dirty;
   document.getElementById("btn-save").disabled = false;
   buildTabStrip();
   selectTab(App.schema.tab_order[0]);
@@ -143,26 +152,20 @@ function curType() { const t = curTabSpec(); return t ? t.type : null; }
 function curRecIdx() { const t = curTabSpec(); return t ? (App.recIndex[t.name] || 0) : 0; }
 
 function refreshToolbarState() {
-  const t = curTabSpec(), rec = isRecordTab(t);
+  const t = curTabSpec(), rec = isRecordTab(t) && recCount(t) > 0;
   for (const id of ["btn-backup", "btn-find", "btn-qlist", "btn-raw", "tools"]) document.getElementById(id).disabled = !App.loaded;
   document.getElementById("btn-copy").disabled = !rec;
   document.getElementById("btn-clear").disabled = !rec;
   document.getElementById("btn-paste").disabled = !(rec && App.session.can_paste(t.type, curRecIdx()));
 }
 
-function loadFromFs(name) {
-  setStatus("decoding…");
-  const cp = App.pyodide.runPython('session.load(open("/tmp/in.syx","rb").read())');
-  const counts = cp.toJs(); cp.destroy();
-  App.loaded = true; App.filename = name; App.recIndex = {};
-  App.markDirty(false);
-  document.getElementById("btn-save").disabled = false;
-  buildTabStrip();
-  selectTab(App.schema.tab_order[0]);
-  refreshToolbarState();
-  const summary = ["Preset", "Song", "Setlist", "Page", "IASwitch", "IAMap", "SysexMsg"]
-    .filter(k => counts.get(k)).map(k => `${counts.get(k)} ${k}`).join("  ");
-  setStatus(`${name} — ${summary}`);
+function loadDocument(name, data) {
+  if (Device.live) { setStatus("Close Live Pedal Calibration before opening a file."); return; }
+  if (!App.approveReplacement()) return;
+  let counts;
+  try { counts = fromPy(App.session.load(data)); }
+  catch (e) { setStatus("Could not open backup: " + e.message); return; }
+  onDocumentLoaded(name, counts);
 }
 
 function saveFile() {
@@ -171,8 +174,9 @@ function saveFile() {
   const blob = new Blob([u8], { type: "application/octet-stream" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
-  a.download = (App.filename.replace(/ \(factory\)$/, "") || "backup") + ".syx";
-  a.click(); URL.revokeObjectURL(a.href);
+  a.download = (App.filename.replace(/ \(factory\)$/, "").replace(/\.syx$/i, "") || "backup") + ".syx";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 0);
   App.markDirty(false);
   App.session.dirty = false;
 }
@@ -211,7 +215,7 @@ function buildRecordHeader(tab) {
   // Mirrors components.py::RecordHeader — "<Title> [spin] Name [lcd] Nick [lcd] … 4 transfer
   // buttons". Single-screen tabs (Global/Midi-Groups etc.) draw their own heading, so hide it.
   const hdr = document.getElementById("recordhdr"); hdr.innerHTML = "";
-  const isRec = (tab.kind === "record" || tab.kind === "pages");
+  const isRec = isRecordTab(tab) && recCount(tab) > 0;
   hdr.style.display = isRec ? "flex" : "none";
   if (!isRec) return;
   const total = recCount(tab);
@@ -270,7 +274,7 @@ function renderContent(tab) {
 }
 
 // ---------------------------------------------------------------- modal helper
-function openModal(title, bodyNode, actions) {
+function openModal(title, bodyNode, actions, onDismiss = close => close()) {
   const root = document.getElementById("modal-root");
   root.innerHTML = "";
   const back = document.createElement("div"); back.className = "modal-back";
@@ -284,7 +288,7 @@ function openModal(title, bodyNode, actions) {
     b.textContent = a.label; b.onclick = () => a.fn(close); foot.appendChild(b);
   }
   box.append(h, body, foot); back.appendChild(box); root.appendChild(back);
-  back.onclick = (e) => { if (e.target === back) close(); };
+  back.onclick = (e) => { if (e.target === back) onDismiss(close); };
   return close;
 }
 function toast(msg) { setStatus(msg); }

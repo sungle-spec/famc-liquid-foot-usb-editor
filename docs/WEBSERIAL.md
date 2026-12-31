@@ -16,10 +16,17 @@ Pyodide is single-threaded and can't block on async serial I/O, so the work is s
   `.syx` write framing). This is the single, hardware-confirmed source of truth; the browser never
   re-implements the wire format.
 - **JS does the async orchestration** — [`web/serial.js`](../web/serial.js) opens the port
-  (`navigator.serial`, 230400 baud, DTR/RTS asserted), writes the request frames Python builds,
-  drains the streamed reply with an idle timeout, slices it into fixed-length records per
-  `FOOT_READ_CMDS`, and hands the decoded records back to `dev_load`, which builds a `Dump` the rest
-  of the editor (and **Save**) works on.
+  (`navigator.serial`, 230400 baud, DTR/RTS asserted), sends the requests Python builds and
+  collects the replies. Python validates the LF+ handshake before the browser enters Editor Mode,
+  checks bulk reply lengths and matches fallback replies to the requested model, record type and
+  number.
+- **Reads are staged** — bulk and per-record fallback replies go into a temporary dump. A completed
+  read overlays the matching records onto the open document and keeps the rest, as on the desktop.
+  With no document open, it becomes a new unsaved one. If the read fails, returns no records, or
+  the open document is replaced or edited during the read, the current document is kept as it was.
+- **Serial operations are exclusive** — connect, read, write and disconnect share a lock.
+  Live calibration holds the connection until the dialog closes, and calibration save and close
+  use the same lock.
 
 ## Using it
 
@@ -32,9 +39,11 @@ WebSerial — the **Connect** button is disabled there.
    preset/song label extension records, and Pages/Songs/Setlists/IA-Switches (all bulk since
    0x06/0x07/0x08/0x09, found and hardware-confirmed 2026-07-16 — see
    [LF_USB_DIRECT.md](LF_USB_DIRECT.md)), with a per-record fallback for any of Song/Setlist/
-   IA-Switch a given device doesn't answer over bulk. Non-destructive.
+   IA-Switch a given device doesn't answer over bulk. This reads without changing the device.
+   Edits to a record the device sends are overwritten, so save any you want to keep first.
 3. **To LF+** — writes the *current* record back (gated behind a confirm). Keep a backup;
-   there is no undo. The device ACKs each write (`F0 09 F7`).
+   there is no undo. The browser checks for a device ACK (`F0 09 F7`). To verify what landed,
+   read back from the unit and compare against the saved file.
 4. **Disconnect** — leaves Editor Mode and closes the port.
 
 ## Limits
@@ -42,9 +51,9 @@ WebSerial — the **Connect** button is disabled there.
 - **Pages/Songs/Setlists/IA-Switches all transfer over USB now**, all via bulk commands
   (0x06/0x07/0x08/0x09, hardware-confirmed 2026-07-16 — see
   [LF_USB_DIRECT.md](LF_USB_DIRECT.md)), and every type is writable.
-- Live expression-pedal calibration is implemented in `web/livecal.js` using the streaming `D2`
-  mode and the Python `dev_*` helpers. The historical smoke test below does not validate this
-  later feature.
+- Live expression-pedal calibration uses the streaming `D2` mode. Connect to the unit and open
+  or read a document containing **both Config records** (#0 and #1) before opening Live Calibrate.
+  Saving sends both records. The hardware smoke test below predates this feature.
 - **Always keep a `.syx` backup before writing** — writes have no undo.
 - The **Connect** click must be a real user click: Chrome only shows the serial-port picker for a
   genuine user gesture (synthesized/automated clicks are rejected with "No port selected").
@@ -65,14 +74,15 @@ Keep the procedure below as the regression check for future browser/OS changes. 
 
 ### 0. Baseline with the desktop app (proven path)
 
-1. Desktop editor → **From LF+** → **Backup** to `device_desktop.syx`. This is the reference dump
+1. Desktop editor → **Get All from LF+** → **Backup** to `device_desktop.syx`. This is the reference dump
    *and* your restore point — take it before the browser touches the device.
 2. Quit the desktop editor (or at least disconnect). **Only one program can hold the serial port**;
    a lingering desktop connection is the #1 reason the browser sees no ports or no reply.
 
 ### 1. Connect
 
-1. Serve the web app (`python web/devserver.py`, then `http://localhost:8000` in **Chrome/Edge** —
+1. Build the bundle (`python web/make_bundle.py`) and serve the web app
+   (`python web/devserver.py`, then `http://localhost:8000` in **Chrome/Edge** —
    WebSerial needs localhost or https) and click **Connect**.
 2. The browser port picker should list the FTDI port (macOS: `usbserial-…`; Windows: `COMn`,
    needs the FTDI VCP driver — [install steps](GETTING_STARTED.md#3-windows-install-the-ftdi-vcp-driver-first);
@@ -123,8 +133,8 @@ control), port released — the desktop app can reconnect immediately afterwards
 | Symptom | Likely cause |
 | --- | --- |
 | Port picker empty | Desktop editor still holding the port; FTDI driver missing (Win); not in `dialout` (Linux); bad cable |
-| "No reply — is the LF+ connected…" | Device off / wrong port picked; port held elsewhere; try replugging USB, then Connect again |
-| Pull completes but counts are short / step-2 compare mismatches | Timing: a get-command reply idled past `serial.js` limits (`drain(1000, 12000)` per command). Raise them and retry — and note which type broke |
+| "No LF+ handshake" | Check that the controller is powered on, that you selected its serial port, and that another editor has released the port |
+| Pull completes but counts are short or the comparison differs | Record which types differ and save both dumps for comparison. A partial response can occur if a device doesn't answer some requests |
 | Writes never ACK but desktop writes do | Suspect write buffering in the browser path — stop testing writes, report with the console log |
 
-Console (F12) logs the byte counts per command — screenshot it for any failure.
+For a failed read, capture the status message and note whether the open document was kept.

@@ -2,8 +2,7 @@
 
 The editor is pure Python + PySide6, so it runs on macOS, Windows and Linux from the same source
 tree — **no fork, no platform branch of the code**. This repo is the **source** repo: run it with
-`python -m lfeditor`, test it with `pytest`, and CI here runs the test suite on all three OSes
-(`.github/workflows/tests.yml`).
+`python -m lfeditor` and test it with the commands below.
 
 **Packaging and the OS builds live in a separate repo:**
 [famc-liquid-foot-editor-builds](https://github.com/sungle-spec/famc-liquid-foot-editor-builds).
@@ -14,17 +13,35 @@ build/release workflow — and it hosts the **Releases** users download.
 
 In the builds repo: **Actions → build → Run workflow**, with
 
-- `ref` — the source ref to build (the workflow defaults to `main`). For a release, use the full
-  tested commit SHA so every OS job and the release job resolves the same source;
-- `release_tag` — optional. Set it (e.g. `v0.0.3`; it must equal `lfeditor.__version__` at that
-  ref) to publish the three bundles + `SHA256SUMS.txt` as a Release on the builds repo. Leave it
-  empty to just get run artifacts.
+- `ref` — the source ref to build. The default is `main`. For a release, use the full tested
+  commit SHA so every OS job and the release job resolve the same source.
+- `release_tag` — optional. Set it to the editor version at that ref with a `v` prefix to publish
+  the editor and firmware-loader bundles for all three OSes plus `SHA256SUMS.txt`. Leave it
+  empty to get run artifacts.
 
-Each OS runner checks out this repo, overlays `packaging/`, builds, and runs the frozen binary's
-`--selftest` (build the window head-less, load a bundled factory file, check all tabs) before
-packaging — a broken bundle fails CI instead of a user's first launch.
+Each OS runner checks out this repo, overlays `packaging/`, and runs both frozen binaries'
+`--selftest` before packaging. The editor test builds the window headless and loads a factory
+file. The loader test checks firmware metadata and write gates offline.
 
 The builds repo checks this repo out anonymously (both are public) — no token setup needed.
+
+## Testing the source
+
+[tests.yml](../.github/workflows/tests.yml) runs headless pytest on Ubuntu, Windows and macOS with
+Python 3.12 and Node.js 24 on pushes to `main`, pull requests and manual runs. Node runs the
+browser-runtime regression tests. The Linux job also checks JavaScript syntax, builds the
+Pyodide ZIP and checks its integrity. For local tests, use a virtual environment and put Node on
+`PATH`.
+
+```bash
+python -m pip install -r requirements-dev.txt
+python -m pytest -q -rs --timeout=180 --timeout-method=thread
+python -m lfeditor --selftest
+python -m lffirmware --selftest
+```
+
+Pytest and the editor self-test default to headless Qt. A public checkout skips cases that
+depend on private captures or backups. For the browser smoke test, see [WEB.md](WEB.md#local-development).
 
 ## Cutting a release
 
@@ -41,19 +58,25 @@ everything to a GitHub Release on the builds repo. Users verify with `sha256sum 
 
 ## Building locally
 
-Clone both repos, overlay, build (on the OS you're targeting — PyInstaller can't cross-compile):
+From a clean source checkout with the virtual environment active, clone the builds repo as a
+sibling and copy its packaging files into the source checkout. Run these commands in Bash
+(Git Bash on Windows). Build on the target OS because PyInstaller can't cross-compile.
 
 ```bash
-git clone https://github.com/sungle-spec/famc-liquid-foot-editor-builds builds
-cp -R builds/packaging ./packaging          # from this repo's root
-pip install -r requirements-dev.txt pillow
-python packaging/make_icons.py
-pyinstaller --noconfirm packaging/lfeditor.spec
+git clone https://github.com/sungle-spec/famc-liquid-foot-editor-builds ../famc-liquid-foot-editor-builds
+mkdir -p packaging
+cp -R ../famc-liquid-foot-editor-builds/packaging/. packaging/
+python -m pip install -r requirements-dev.txt pillow
+QT_QPA_PLATFORM=offscreen python packaging/make_icons.py
+python -m PyInstaller --noconfirm packaging/lfeditor.spec
+python -m PyInstaller --noconfirm packaging/lffirmware.spec
+./dist/LFFirmwareLoader/LFFirmwareLoader --selftest
 ./dist/LFPlusEditor/LFPlusEditor --selftest   # Windows: dist\LFPlusEditor\LFPlusEditor.exe
 ```
 
-Linux AppImage afterwards: `bash packaging/linux/make_appimage.sh`. The overlaid `packaging/`
-copy is git-ignored here — the builds repo is its home.
+On Windows use the corresponding `.exe` files under `dist`. On Linux build the editor AppImage
+with `bash packaging/linux/make_appimage.sh`.
+The overlaid `packaging/` directory is git-ignored here.
 
 ## Runtime notes for users
 
@@ -63,8 +86,8 @@ copy is git-ignored here — the builds repo is its home.
 * **Linux** — serial ports (`/dev/ttyUSB*`) require membership in the `dialout` group:
   `sudo usermod -aG dialout $USER` then log out/in. Make the AppImage executable
   (`chmod +x *.AppImage`) and run it.
-* **macOS** — the app is unsigned/un-notarized, so Gatekeeper blocks the first launch:
-  **right-click → Open → Open**, or `xattr -dr com.apple.quarantine "LF+ Editor (native).app"`.
+* **macOS** — the downloads are for Apple silicon and are unnotarized. If macOS blocks the
+  first launch, follow the [macOS steps in Getting Started](GETTING_STARTED.md#macos).
 
 ## Deferred: code signing
 

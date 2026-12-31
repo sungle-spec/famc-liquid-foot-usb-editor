@@ -1,6 +1,6 @@
 name: pages
 
-# Build the Pyodide bundle and deploy the web editor (web/) to GitHub Pages on every push to main.
+# Build and deploy the web editor on pushes to main that affect the web bundle or this workflow.
 # Requires Pages to be enabled for the repo with "GitHub Actions" as the source
 # (Settings → Pages → Build and deployment → Source: GitHub Actions).
 
@@ -20,11 +20,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  deploy:
+  build:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -37,6 +34,15 @@ jobs:
         uses: actions/upload-pages-artifact@v5
         with:
           path: web
+
+  deploy:
+    # Let the upload job finish before deploy-pages looks up the artifact.
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v5

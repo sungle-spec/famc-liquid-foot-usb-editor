@@ -1,9 +1,10 @@
 # Code, documentation and repository audit
 
 Reviewed 13–14 November 2026 against source baseline `e257654` (v0.0.18).
-Work is on `codex/full-audit-refactor`; the released v0.0.18 binaries do not contain these fixes.
-Later editor releases (through v0.0.22) include this audit's merged fixes. This page is the
-historical record of that November pass.
+Work was on `codex/full-audit-refactor`; the released v0.0.18 binaries do not contain these fixes.
+Later editor releases (through v0.0.22) include this audit's merged fixes. This part of the page is
+the historical record of that pass. See the [follow-up audit](#follow-up-audit-26-november-2026) for
+the v0.0.22 review.
 
 ## Scope and method
 
@@ -107,3 +108,48 @@ Windows, macOS and Linux** ([run 43538478147](https://github.com/sungle-spec/fam
 Final follow-up changes only document these results, pin release instructions to a tested SHA and
 correct two remaining documentation descriptions. No release was cut as part of this audit; the
 public desktop release at that time was v0.0.18.
+
+## Follow-up audit, 26 November 2026
+
+Reviewed source baseline `afaec97` (v0.0.22), then reconciled on 29 December 2026 with the separate
+[audit fixes in PR 3](https://github.com/sungle-spec/famc-liquid-foot-usb-editor/pull/3). Where both
+had fixed the same fault, the version already on `main` was kept. The review covered desktop
+document and device operations, shared data model and protocol code, the web editor and WebSerial,
+firmware diagnostics, user and contributor guides, and source CI and Pages configuration.
+
+| Area | Finding | Change |
+|---|---|---|
+| Desktop document persistence | Opening a backup could discard edits without a prompt, and saving wrote directly over the target. | Confirm replacement, add recent files only after a successful open or save, and commit writes atomically. Overwrites get a separate best-effort backup. |
+| Desktop transfer state | A device read could clear the file's unsaved state or mark unrelated records as synchronized. Handshake exceptions could leave the port open. | Track the save state separately from the device baseline, update only matching records read from the device, and close the transport on handshake failure. Complete worker cleanup after the thread finishes. |
+| Pages and IA-Map display | Sparse or reordered records were resolved by file order. Pages could show stale controls or refresh IA labels in Original mode. | Resolve Page, IA Slot and Map labels by stored record number. Keep Original as the name update default, preserve the display selection where valid, and disable controls when records are missing. |
+| WebSerial and browser editing | Stale replies could be accepted, valid buffered frames could be dropped, and a failed or interrupted read could replace the open document. | Use the shared handshake and record validators. Stage replies until the read finishes, then overlay them as the desktop does. Preserve other buffered frames, stop when the connection is lost, confirm before opening a file over unsaved edits, and serialize device operations including live pedal calibration. Guard edits against resizing a fixed-length record. |
+| Firmware inspection | Decode could overwrite its own source or write a failed validation to an existing output. A model mismatch could report the filename instead of the decoded model. | Refuse same-file output and invalid checksum or length before export. Use the same model precedence for validation and diagnostics. Report table-write findings within the limits of static analysis. |
+| Repository, docs and CI | Build instructions and some transfer/setup descriptions had drifted, and source CI could skip browser checks. | Update the desktop, WebSerial, firmware and build guides. Install Node in test jobs, check the bundle and JS syntax on Linux, and deploy Pages after the artifact builds. The simulated full restore verifies every write without hardware delays, and headless Qt drains deferred widget deletions between tests. |
+
+The published v0.0.22 source CI passed on macOS, Windows and Ubuntu. A Pages run for that commit
+failed to find its artifact, and a manual run for the same SHA succeeded. The new build/deploy
+dependency has yet to run on GitHub. [Baseline source CI](https://github.com/sungle-spec/famc-liquid-foot-usb-editor/actions/runs/45418980456) ·
+[Pages failure](https://github.com/sungle-spec/famc-liquid-foot-usb-editor/actions/runs/45418980645) ·
+[Successful Pages rerun](https://github.com/sungle-spec/famc-liquid-foot-usb-editor/actions/runs/45419070329)
+
+### Local verification
+
+Results for the reconciled branch, 29 December 2026:
+
+- Full suite with private fixtures, **719 passed**. Public files only, **405 passed, 181 skipped**.
+- Both application self-tests passed and all eight bundled factory files round-tripped byte-exact.
+- The browser self-test passed. In the web editor with a simulated device, a first read opened as
+  unsaved, a read with a stale ACK and a late reply cost only the unanswered song and kept its edit,
+  and losing the connection partway through left the open document unchanged.
+- Python compilation, JavaScript syntax, workflow YAML and the Pyodide bundle check passed. All
+  relative file targets in the tracked Markdown files resolved.
+
+### Verification scope
+
+- Device and firmware paths were verified offline. Controller communication, Windows menu
+  rendering, firmware flashing and boot-loader recovery still need bench or platform validation.
+- Complete WebSerial reads with aligned but incomplete device replies remain a limitation. A reply
+  can end exactly on a record boundary without supplying the expected records, and completion
+  counts vary by model and firmware.
+- The sibling packaging workflow builds from a published ref, so the packaged apps are checked at the
+  next release.

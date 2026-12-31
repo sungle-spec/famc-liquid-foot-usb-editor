@@ -3,7 +3,7 @@
 The web app unpacks `web/lfeditor_bundle.zip` into Pyodide's filesystem and `import lfeditor`. We ship
 the whole package source (it's small, pure text) — only the Qt-free modules are ever imported in the
 browser (codec, model, text, csvio, search, resources, schema, webapi); ui/fields.py imports Qt
-lazily and degrades, comms/ is never touched. Factory `.syx` files come along so the web "Load
+lazily and degrades. WebSerial uses the transport-independent helpers in comms/protocol.py. Factory `.syx` files come along so the web "Load
 Factory Defaults" works.
 
 Run:  python web/make_bundle.py   (also run automatically in CI before the Pages deploy)

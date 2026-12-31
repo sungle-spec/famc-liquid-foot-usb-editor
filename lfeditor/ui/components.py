@@ -242,14 +242,15 @@ class RecordHeader(QWidget):
         self.spin.setValue(idx + 1)
         self.spin.blockSignals(False)
 
-    def bind(self, values: list[int]):
+    def bind(self, values: list[int] | None):
         self._values = values
         if self.has_name:
+            text_values = values if values is not None else []
             self.name.blockSignals(True)
-            self.name.setText(_ascii(values[:NAME_LEN]))
+            self.name.setText(_ascii(text_values[:NAME_LEN]))
             self.name.blockSignals(False)
             self.nick.blockSignals(True)
-            self.nick.setText(_ascii(values[NICK_OFF:NICK_OFF + NICK_LEN]))
+            self.nick.setText(_ascii(text_values[NICK_OFF:NICK_OFF + NICK_LEN]))
             self.nick.blockSignals(False)
 
     def _write_name(self, off, length, field):

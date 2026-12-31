@@ -13,6 +13,8 @@ only after reloading the file. The user chooses how that should behave (Settings
 """
 from __future__ import annotations
 
+from collections.abc import Collection
+
 MODE_ORIGINAL = "original"
 MODE_AUTO = "auto"
 MODE_MANUAL = "manual"
@@ -39,13 +41,19 @@ def normalize_mode(value) -> str:
 
 
 def ia_names(dump) -> list[str]:
-    return [(getattr(r, "name", "") or "").strip() for r in dump.records(IA_SLOT_TYPE)]
+    return _numbered_names(dump.records(IA_SLOT_TYPE), lambda r: r.name.strip())
 
 
 def page_names(dump) -> list[str]:
     """Pages are shown by nick when set, else name (matches the Pages tab)."""
-    return [((getattr(r, "nick", "") or getattr(r, "name", "") or "").strip())
-            for r in dump.records(PAGE_TYPE)]
+    return _numbered_names(dump.records(PAGE_TYPE), lambda r: r.nick.strip() or r.name.strip())
+
+
+def _numbered_names(records, display_name) -> list[str]:
+    names = [""] * max((rec.number for rec in records), default=0)
+    for rec in records:
+        names[rec.number - 1] = display_name(rec)
+    return names
 
 
 def names_signature(dump) -> tuple:
@@ -66,18 +74,22 @@ IA_MAP_TYPE = 8
 IA_MAP_CELLS = 60
 
 
-def display_map_index(choice, force_ia_map: int, map_count: int, preset_map: int | None = None) -> int | None:
+def display_map_index(choice, force_ia_map: int, map_indices: Collection[int],
+                      preset_map: int | None = None) -> int | None:
     """0-based IA-Map record to label with, or None for 'no map'. `choice` is DISPLAY_MAP_AUTO,
     DISPLAY_MAP_PRESET, DISPLAY_MAP_NONE or a 0-based map index; `force_ia_map` is the page's
     Force-IA-map byte (0 = none, else 1-based map number); `preset_map` is the last selected
-    Preset's own 0-based map index (None when no preset has been selected)."""
-    if choice == DISPLAY_MAP_NONE or map_count <= 0:
+    Preset's own 0-based map index (None when no preset has been selected).
+    Map indices are record numbers minus one. Fall back to Map 1 or direct labels if it is absent."""
+    if choice == DISPLAY_MAP_NONE:
         return None
     if choice == DISPLAY_MAP_AUTO:
-        return force_ia_map - 1 if 1 <= force_ia_map <= map_count else 0
-    if choice == DISPLAY_MAP_PRESET:
-        return preset_map if preset_map is not None and 0 <= preset_map < map_count else 0
-    return choice if isinstance(choice, int) and 0 <= choice < map_count else 0
+        choice = force_ia_map - 1
+    elif choice == DISPLAY_MAP_PRESET:
+        choice = preset_map
+    if isinstance(choice, int) and choice in map_indices:
+        return choice
+    return 0 if 0 in map_indices else None
 
 
 def labels_for_map(ia_slot_names: list[str], map_cells, map_index_cells: int = IA_MAP_CELLS) -> list[str]:
@@ -96,29 +108,30 @@ def preset_map_index(preset) -> int | None:
     return None if preset is None else preset.values[IA_SLOT_MAP_OFF]
 
 
-def display_names(dump, choice=DISPLAY_MAP_AUTO, force_ia_map: int = 0, preset=None) -> list[str]:
+def display_names(dump, choice=DISPLAY_MAP_AUTO, force_ia_map: int = 0, preset=None, *,
+                  slot_names: list[str] | None = None) -> list[str]:
     """The 60 IA-Slot labels the Pages tab shows, for the chosen display map. `preset` is the last
-    selected Preset record (or None)."""
+    selected Preset record (or None). The desktop supplies its cached slot names."""
     from .model.iamap import MAP_OFF
-    slots = ia_names(dump)
-    maps = dump.records(IA_MAP_TYPE)
-    idx = display_map_index(choice, force_ia_map, len(maps), preset_map_index(preset))
+    slots = ia_names(dump) if slot_names is None else slot_names
+    maps = {rec.number - 1: rec for rec in dump.records(IA_MAP_TYPE)}
+    idx = display_map_index(choice, force_ia_map, maps, preset_map_index(preset))
     if idx is None:
-        return slots[:IA_MAP_CELLS]
+        return labels_for_map(slots, ())
     return labels_for_map(slots, maps[idx].values[MAP_OFF:MAP_OFF + IA_MAP_CELLS])
 
 
 def display_map_options(dump, preset=None) -> list[tuple[object, str, bool]]:
     """[(choice, label, enabled)] for the picker: Auto, Per last selected Preset (greyed out until a
     preset has been selected), No map, then every IA-Map by number and name."""
-    maps = dump.records(IA_MAP_TYPE)
+    maps = {rec.number - 1: rec for rec in dump.records(IA_MAP_TYPE)} if dump is not None else {}
     if preset is None:
         per_preset = (DISPLAY_MAP_PRESET, "Per last selected Preset (none selected yet)", False)
     else:
         m = preset_map_index(preset)
         pname = (getattr(preset, "name", "") or "").strip()
         label = f"Per last selected Preset — #{preset.number} {pname}".rstrip()
-        if m is not None and 0 <= m < len(maps):
+        if m in maps:
             label += f" → Map {m + 1:03d}"
         per_preset = (DISPLAY_MAP_PRESET, label, True)
     opts: list[tuple[object, str, bool]] = [
@@ -126,7 +139,7 @@ def display_map_options(dump, preset=None) -> list[tuple[object, str, bool]]:
         per_preset,
         (DISPLAY_MAP_NONE, "No map — IA-Slot number", True),
     ]
-    for n, rec in enumerate(maps):
+    for n, rec in sorted(maps.items()):
         nm = (getattr(rec, "name", "") or "").strip()
         opts.append((n, f"Map {n + 1:03d}" + (f" — {nm}" if nm else ""), True))
     return opts

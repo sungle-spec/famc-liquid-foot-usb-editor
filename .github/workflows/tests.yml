@@ -1,6 +1,6 @@
 name: tests
 
-# Run the full pytest suite head-less on all three OSes, every push and PR. The standalone
+# Run the headless pytest suite on all three OSes on pushes to main and pull requests. The standalone
 # bundle builds and Releases live in the sibling repo (famc-liquid-foot-editor-builds), which
 # checks this repo out at any ref and packages it — see docs/BUILD.md.
 
@@ -29,6 +29,19 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ env.PYTHON_VERSION }}
+      # Browser-runtime regression tests skip when Node is missing.
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+      - name: Check web scripts and build Pyodide bundle
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          for script in web/*.js; do
+            node --check "$script"
+          done
+          python web/make_bundle.py
+          unzip -tq web/lfeditor_bundle.zip
       - name: Install Qt/runtime system libs (Linux)
         if: runner.os == 'Linux'
         run: |

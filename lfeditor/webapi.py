@@ -63,7 +63,7 @@ class Session:
 
     def set_str(self, type_: int, idx: int, off: int, length: int, text: str) -> None:
         v = self._values(type_, idx)
-        if v is None or off < 0 or length < 0 or off + length > len(v):
+        if v is None or not (0 <= off and 0 < length <= len(v) - off):
             return
         new = encode_ascii(text, length)
         if v[off:off + length] != new:
@@ -119,7 +119,7 @@ class Session:
     def set_ext_label(self, parent_type: int, parent_idx: int, ext_type: int, i: int, text: str,
                       width: int = 8) -> bool:
         ext = self._ext_frame(parent_type, parent_idx, ext_type)
-        if ext is None:
+        if ext is None or not (0 <= i and 0 < width <= len(ext.values) - i * width):
             return False
         new = encode_ascii(text, width)
         seg = slice(i * width, i * width + width)
@@ -148,7 +148,8 @@ class Session:
     def display_names(self, choice: str = "auto", force_ia_map: int = 0, preset_idx: int = -1) -> list:
         """The 60 labels for the Pages tab's IA Slot choices under the chosen display map."""
         from . import name_sync
-        return name_sync.display_names(self.dump, self._display_choice(choice), int(force_ia_map),
+        return name_sync.display_names(self.dump if self.dump is not None else Dump(),
+                                       self._display_choice(choice), int(force_ia_map),
                                        self._preset(preset_idx))
 
     def display_map_options(self, preset_idx: int = -1) -> list:
@@ -157,7 +158,11 @@ class Session:
         return [[str(c), label, enabled] for c, label, enabled
                 in name_sync.display_map_options(self.dump, self._preset(preset_idx))]
 
-    # ---- Pages: decode a button-function byte to its display name ----
+    # ---- Pages: button-function labels ----
+    def page_names(self) -> list[str]:
+        from .name_sync import page_names
+        return page_names(self.dump) if self.dump is not None else []
+
     def decode_button(self, byte: int) -> str:
         from .model.page import decode_button_function
         return decode_button_function(byte)
@@ -295,6 +300,13 @@ class Session:
         from .comms.protocol import handshake_frame
         return handshake_frame()
 
+    def dev_valid_handshake(self, raw) -> bool:
+        from .comms.protocol import valid_handshake_reply
+        return valid_handshake_reply(bytes(raw))
+
+    def dev_begin_pull(self) -> _DevicePull:
+        return _DevicePull(self)
+
     def dev_session(self) -> bytes:
         from .comms.protocol import session_frame
         return session_frame()
@@ -323,54 +335,15 @@ class Session:
         from .comms.protocol import per_record_read_command
         return per_record_read_command(cmd, rec_num)
 
-    def dev_ingest_per_record(self, raw, expected_type=None, expected_rec_num=None) -> bool:
-        """Parse one per-record device reply (a genuine .syx frame, no header synthesis needed)
-        and merge it into the open document — creating one if `dev_load` hasn't run yet.
-        When `expected_type` / `expected_rec_num` are given, the reply must match that request
-        (same identity check as comms.protocol._matching_record_reply).
-        Returns whether `raw` parsed as a valid matching record frame."""
-        from .codec.frame import Frame
-        from .comms.protocol import DEFAULT_MODEL, _matching_record_reply
-        data = bytes(raw)
-        if expected_type is not None and expected_rec_num is not None:
-            fr = _matching_record_reply(data, int(expected_type), int(expected_rec_num), DEFAULT_MODEL)
-            if fr is None:
-                return False
-        else:
-            try:
-                fr = Frame.parse(data)
-            except ValueError:
-                return False
+    def _apply_device_frames(self, incoming) -> None:
+        """Overlay device records onto the open document, matching the desktop's From LF+.
+
+        Records the device did not send are kept. An overlay never clears unsaved edits, and marks
+        the document unsaved when it alters it. With no document open the read becomes the document,
+        unsaved because nothing on disk holds it yet."""
         if self.dump is None:
-            self.dump = Dump()
-        by_key = {(f.type, f.rec_num): i for i, f in enumerate(self.dump.frames)}
-        key = (fr.type, fr.rec_num)
-        if key in by_key:
-            i = by_key[key]
-            if self.dump.frames[i].to_bytes() != fr.to_bytes():
-                self.dirty = True
-            self.dump.replace_frame(i, fr)
-        else:
-            self.dump.frames.append(fr)
+            self.dump = Dump(frames=list(incoming))
             self.dirty = True
-        return True
-
-    def dev_load(self, records_by_type) -> dict:
-        """Apply device-read decoded records {record_type: [[values],…]}.
-
-        With no document open, the pull becomes the open document. With a backup already open,
-        matching (type, rec_num) records are overlaid and every other record is kept — the same
-        From LF+ behaviour as the desktop editor. An overlay never clears unsaved edits, and marks
-        the document unsaved when it alters it."""
-        from .comms.protocol import _synth_frame, DEFAULT_MODEL
-        incoming = []
-        for rtype, lists in dict(records_by_type).items():
-            rt = int(rtype)
-            for i, values in enumerate(lists):
-                incoming.append(_synth_frame(rt, i, [int(v) & 0xFF for v in values], DEFAULT_MODEL))
-        if self.dump is None:
-            self.dump = Dump(frames=incoming)
-            self.dirty = False
         else:
             by_key = {(f.type, f.rec_num): f for f in incoming}
             seen = set()
@@ -387,7 +360,6 @@ class Session:
                 if key not in seen:
                     self.dump.frames.append(frame)
                     self.dirty = True
-        return self.counts()
 
     def dev_write_frame(self, type_: int, idx: int) -> bytes:
         """The .syx write frame for one record, to send back to the device (gated in the UI)."""
@@ -403,15 +375,25 @@ class Session:
         from .comms.protocol import live_view_start_frame
         return live_view_start_frame()
 
+    def _calibration_frames(self):
+        from .model.expedal import CALIBRATION_MAX_OFF, CALIBRATION_MIN_OFF, NUM_PEDALS
+        frames = sorted(self._frames(4), key=lambda f: f.rec_num)
+        required = max(CALIBRATION_MIN_OFF, CALIBRATION_MAX_OFF) + 2 * NUM_PEDALS
+        if [f.rec_num for f in frames] != [0, 1] or len(frames[0].values) < required:
+            return []
+        return frames
+
+    def dev_can_calibrate(self) -> bool:
+        return bool(self._calibration_frames())
+
     def dev_set_calibration(self, pedal_index: int, lo: int, hi: int) -> None:
         """Write the swept min/max for one pedal into Config record #0's calibration block —
         same offsets the desktop dialog writes (model/expedal.py)."""
         from .model.expedal import CALIBRATION_MAX_OFF, CALIBRATION_MIN_OFF
-        frames = self._frames(4)
+        frames = self._calibration_frames()
         if not frames:
-            return
-        cfg0 = frames[0]
-        v = cfg0.values
+            raise ValueError("Live calibration needs Config records 0 and 1")
+        v = frames[0].values
         v[CALIBRATION_MAX_OFF + 2 * pedal_index] = hi & 0xFF
         v[CALIBRATION_MAX_OFF + 2 * pedal_index + 1] = (hi >> 8) & 0xFF
         v[CALIBRATION_MIN_OFF + 2 * pedal_index] = lo & 0xFF
@@ -424,5 +406,41 @@ class Session:
         (record #0 carries the calibration; #1 is written unchanged). No CC/CA around this —
         see comms/protocol.write_records_live for why."""
         from .comms.protocol import LIVE_WRITE_PRELUDE
-        frames = self._frames(4)
+        frames = self._calibration_frames()
+        if not frames:
+            raise ValueError("Live calibration needs Config records 0 and 1")
         return LIVE_WRITE_PRELUDE + b"".join(bytes(f.to_bytes()) for f in frames)
+
+
+class _DevicePull:
+    """Stage a WebSerial read until the browser has finished collecting replies."""
+
+    def __init__(self, session: Session):
+        self._session = session
+        self._original = session.dump
+        self._original_bytes = session.save()
+        self._incoming = Dump()
+
+    def ingest_bulk(self, rtype: int, rlen: int, raw) -> bool:
+        from .comms.protocol import DEFAULT_MODEL, _synth_frame, split_bulk_records
+        records = split_bulk_records(bytes(raw), rtype, rlen)
+        for index, values in enumerate(records):
+            self._incoming.frames.append(_synth_frame(rtype, index, values, DEFAULT_MODEL))
+        return bool(records)
+
+    def ingest_record(self, rtype: int, number: int, raw) -> bool:
+        from .comms.protocol import DEFAULT_MODEL, matching_record_reply
+        frame = matching_record_reply(bytes(raw), rtype, number, DEFAULT_MODEL)
+        if frame is None:
+            return False
+        self._incoming.frames.append(frame)
+        return True
+
+    def finish(self) -> dict:
+        session = self._session
+        if not self._incoming.frames:
+            raise ValueError("No records received. The open document was kept.")
+        if session.dump is not self._original or session.save() != self._original_bytes:
+            raise ValueError("The document changed during the read. The open document was kept.")
+        session._apply_device_frames(self._incoming.frames)
+        return session.counts()
